@@ -239,6 +239,8 @@ class SanPhamLoiControllerTest {
     String maLoi = taoMoi.duLieu().maLoi();
     maLoiCanXoa.add(maLoi);
 
+    int soLanSuaTruoc = sanPhamDao.findById(SERIAL_TEST).orElseThrow().soLanSua();
+
     // Chuyển sang DA_GUI_BAO_HANH
     SanPhamLoiController.KetQua<Void> chuyenTrangThai = controller.chuyenTrangThai(
         maLoi,
@@ -256,6 +258,7 @@ class SanPhamLoiControllerTest {
     Optional<SanPham> maySauChuyen = sanPhamDao.findById(SERIAL_TEST);
     assertTrue(maySauChuyen.isPresent());
     assertEquals(TrangThaiSanPham.DANG_BAO_HANH, maySauChuyen.get().trangThai());
+    assertEquals(soLanSuaTruoc, maySauChuyen.get().soLanSua());
   }
 
   @Test

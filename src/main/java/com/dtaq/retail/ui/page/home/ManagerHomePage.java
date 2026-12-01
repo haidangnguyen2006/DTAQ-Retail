@@ -13,6 +13,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
@@ -24,6 +25,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -91,7 +94,7 @@ public class ManagerHomePage implements Page {
     view.setBackground(DtaqColors.BG_APP);
 
     PageHeader header = new PageHeader(
-        "Trang chủ Quản lý", "Tổng hợp các yêu cầu phê duyệt và tình trạng vận hành hệ thống.");
+        "Trang chủ Quản lý", null);
     header.setTrailing(StatusPill.neutral(DateFormats.formatDate(LocalDate.now())));
     view.add(header, "growx, wrap");
 
@@ -188,8 +191,8 @@ public class ManagerHomePage implements Page {
     if (newApprovals == null || newApprovals.isEmpty()) {
       approvalSubtitle.setText("Các yêu cầu đổi trả đang chờ quản lý xác nhận");
       totalRefundPill.setText("Tổng hoàn dự kiến 0 VNĐ");
-      approvalState.showEmpty("circle-check", "Không có yêu cầu chờ duyệt hôm nay",
-          "Phiếu của các ngày trước xem tại mục Phê duyệt đổi trả.");
+      approvalState.showEmpty("circle-check", "Không có yêu cầu chờ duyệt",
+          "Mọi phiếu đổi/trả cần phê duyệt đã được xử lý.");
       return;
     }
     approvals.addAll(newApprovals);
@@ -263,6 +266,11 @@ public class ManagerHomePage implements Page {
   /** Nhận yêu cầu nạp lại số liệu hôm nay mỗi khi trang được mở. */
   public void setOnShow(Runnable listener) {
     this.onShowListener = listener;
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshManagerHome", this::onShow);
   }
 
   @Override

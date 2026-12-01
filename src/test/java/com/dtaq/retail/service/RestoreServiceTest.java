@@ -130,7 +130,7 @@ class RestoreServiceTest {
     BackupException loi = assertThrows(BackupException.class,
         () -> service.phucHoi(banGhiGia(), "NV-2", true));
 
-    assertTrue(loi.getMessage().contains("lỗi giả lập"), loi.getMessage());
+    assertEquals("Không thể phục hồi từ bản sao lưu đã chọn.", loi.getMessage());
     assertTrue(backupService.saoLuuDuocGoi, "phải tạo bản sao lưu an toàn trước khi ghi");
     assertTrue(service.dongKetNoiDuocGoi, "phải đóng bể kết nối trước khi ghi");
     assertTrue(service.moLaiKetNoiDuocGoi, "phải mở lại bể kết nối sau khi ghi");
@@ -153,7 +153,7 @@ class RestoreServiceTest {
     BackupException loi = assertThrows(BackupException.class,
         () -> service.phucHoi(banGhiGia(), "NV-3", true));
 
-    assertTrue(loi.getMessage().contains("pg_restore hỏng"), loi.getMessage());
+    assertEquals("Không thể phục hồi từ bản sao lưu đã chọn.", loi.getMessage());
     assertEquals(1, pg.soLanRestore, "vẫn phải thử phục hồi khi sao lưu an toàn lỗi");
     assertFalse(MaintenanceLock.isBusy(), "phải nhả khóa sau khi thất bại");
   }
@@ -242,7 +242,7 @@ class RestoreServiceTest {
     BackupException loi = assertThrows(BackupException.class,
         () -> service.phucHoi(banGhiGia(), "SYSTEM", true, LoaiSaoLuu.AUTO_RESTORE));
 
-    assertTrue(loi.getMessage().contains("lỗi giả lập"), loi.getMessage());
+    assertEquals("Không thể phục hồi từ bản sao lưu đã chọn.", loi.getMessage());
     assertEquals(1, dao.daGhi.size(), "phải ghi một bản lịch sử thất bại");
     assertEquals(LoaiSaoLuu.AUTO_RESTORE, dao.daGhi.get(0).loai());
     assertEquals(TrangThaiSaoLuu.FAILED, dao.daGhi.get(0).trangThai());
@@ -268,6 +268,43 @@ class RestoreServiceTest {
     assertEquals(LoaiSaoLuu.MANUAL_RESTORE, dao.daGhi.get(0).loai());
     assertEquals(AppState.State.NORMAL, AppState.get(),
         "trạng thái NORMAL phải được giữ nguyên");
+  }
+
+  @Test
+  void coSoDuLieuMatThiTaoVaNapKhongDon() {
+    pg = pgGia();
+    pg.datKetQuaRestore(new PgCommandExecutor.KetQua(1,
+        "FATAL: database \"dtaq_test\" does not exist", false));
+    BackupServiceGia backup = new BackupServiceGia(store(), pg, daoGia());
+    var service = taoService(backup);
+
+    assertThrows(BackupException.class, () -> service.phucHoi(banGhiGia(), "NV-7", true));
+
+    assertTrue(backup.kiemTraDuocGoi);
+    assertTrue(backup.saoLuuDuocGoi);
+    assertEquals(1, pg.soLanTaoCsdl);
+    assertEquals(1, pg.soLanRestore);
+    assertEquals(1, pg.soLanNapRong);
+    assertEquals(0, pg.soLanThaySchema);
+  }
+
+  @Test
+  void thieuBangKhiXoaTriggerThiThaySchemaVaNapTrongMotGiaoDich() {
+    pg = pgGia();
+    pg.datKetQuaRestore(new PgCommandExecutor.KetQua(1,
+        "pg_restore: error: could not execute query: ERROR: relation \"public.SanPhamLoi\" does not exist\n"
+            + "Command was: DROP TRIGGER IF EXISTS trg ON public.\"SanPhamLoi\";", false));
+    BackupServiceGia backup = new BackupServiceGia(store(), pg, daoGia());
+    var service = taoService(backup);
+
+    assertThrows(BackupException.class, () -> service.phucHoi(banGhiGia(), "NV-8", true));
+
+    assertTrue(backup.kiemTraDuocGoi);
+    assertTrue(backup.saoLuuDuocGoi);
+    assertEquals(1, pg.soLanRestore);
+    assertEquals(0, pg.soLanTaoCsdl);
+    assertEquals(0, pg.soLanNapRong);
+    assertEquals(1, pg.soLanThaySchema);
   }
 
   private RestoreServiceGia taoService(BackupServiceGia backupService) {
@@ -360,6 +397,8 @@ class RestoreServiceTest {
     private PgCommandExecutor.KetQua ketQuaRestore = new PgCommandExecutor.KetQua(0, "", false);
     private int soLanRestore;
     private int soLanTaoCsdl;
+    private int soLanNapRong;
+    private int soLanThaySchema;
 
     PgGia() {
       super(Path.of("pg_dump"), Path.of("pg_restore"), Path.of("createdb"),
@@ -379,6 +418,18 @@ class RestoreServiceTest {
     public PgCommandExecutor.KetQua restore(Path dump) {
       soLanRestore++;
       return ketQuaRestore;
+    }
+
+    @Override
+    public PgCommandExecutor.KetQua restoreIntoCleanDb(Path dump) {
+      soLanNapRong++;
+      return new PgCommandExecutor.KetQua(1, "lỗi nạp giả lập", false);
+    }
+
+    @Override
+    public PgCommandExecutor.KetQua restoreReplacingPublicSchema(Path dump) {
+      soLanThaySchema++;
+      return new PgCommandExecutor.KetQua(1, "lỗi nạp giả lập", false);
     }
 
     @Override
@@ -419,7 +470,7 @@ class RestoreServiceTest {
     }
 
     @Override
-    public void kiemTra(BackupRecord banGhi) {
+    void kiemTra(BackupRecord banGhi, List<String> bangCanCo) {
       kiemTraDuocGoi = true;
     }
 

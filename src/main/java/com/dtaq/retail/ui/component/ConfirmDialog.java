@@ -5,6 +5,9 @@ import com.dtaq.retail.ui.theme.DtaqFonts;
 import java.awt.Component;
 import java.awt.Frame;
 import java.awt.Window;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 
@@ -29,12 +32,17 @@ public final class ConfirmDialog extends ModalDialog {
     text.setBorder(null);
     getBody().add(text, "growx");
 
+    AtomicBoolean daChay = new AtomicBoolean(false);
+    Runnable chayMotLan = () -> {
+      if (onConfirm != null && daChay.compareAndSet(false, true)) {
+        onConfirm.run();
+      }
+    };
+
     DtaqButton confirm = DtaqButton.primary(confirmText);
     confirm.addActionListener(e -> {
       dispose();
-      if (onConfirm != null) {
-        onConfirm.run();
-      }
+      chayMotLan.run();
     });
     setPrimaryAction(confirm);
 
@@ -43,6 +51,12 @@ public final class ConfirmDialog extends ModalDialog {
       cancel.addActionListener(e -> dispose());
       setActions(cancel, confirm);
     } else {
+      addWindowListener(new WindowAdapter() {
+        @Override
+        public void windowClosed(WindowEvent e) {
+          chayMotLan.run();
+        }
+      });
       setActions(confirm);
     }
   }
@@ -60,7 +74,9 @@ public final class ConfirmDialog extends ModalDialog {
 
   /** Tìm cửa sổ {@link Frame} gốc chứa {@code anchor}. */
   public static Frame frameOf(Component anchor) {
-    Window window = anchor == null ? null : SwingUtilities.getWindowAncestor(anchor);
+    Window window = anchor instanceof Window w
+        ? w
+        : (anchor == null ? null : SwingUtilities.getWindowAncestor(anchor));
     while (window != null && !(window instanceof Frame)) {
       window = window.getOwner();
     }

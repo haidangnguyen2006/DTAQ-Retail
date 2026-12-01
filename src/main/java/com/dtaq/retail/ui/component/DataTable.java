@@ -55,6 +55,7 @@ public class DataTable extends JPanel {
   private int maxVisibleRows = DEFAULT_MAX_VISIBLE_ROWS;
   private int cellPadding = 12;
   /** Cột (theo model) có nội dung cố định không được cắt: mã, số, tiền, trạng thái, thao tác. */
+  private final Object fitLock = new Object();
   private final Set<Integer> rigidColumns = new HashSet<>();
   /** Bề rộng trang yêu cầu cho từng cột (theo model), dùng làm tỉ lệ khi còn dư chỗ. */
   private final java.util.Map<Integer, Integer> requestedWidths = new java.util.HashMap<>();
@@ -176,15 +177,19 @@ public class DataTable extends JPanel {
     scheduleFit();
   }
 
-  /** Gom nhiều thay đổi dữ liệu liên tiếp thành một lần đo cột. */
+  /** Gom nhiều thay đổi dữ liệu liên tiếp thành một lần đo cột trên EDT. */
   private void scheduleFit() {
-    if (fitScheduled) {
-      return;
+    synchronized (fitLock) {
+      if (fitScheduled) {
+        return;
+      }
+      fitScheduled = true;
     }
-    fitScheduled = true;
     javax.swing.SwingUtilities.invokeLater(() -> {
-      fitScheduled = false;
-      fitColumns();
+      synchronized (fitLock) {
+        fitScheduled = false;
+        fitColumnsLocked();
+      }
     });
   }
 
@@ -194,6 +199,12 @@ public class DataTable extends JPanel {
    * tooltip) trước khi bảng phải cuộn ngang. Chỗ dư được dồn cho cột chữ dài.
    */
   private void fitColumns() {
+    synchronized (fitLock) {
+      fitColumnsLocked();
+    }
+  }
+
+  private void fitColumnsLocked() {
     TableColumnModel cm = table.getColumnModel();
     int n = cm.getColumnCount();
     int rows = Math.min(table.getRowCount(), MAX_SAMPLE_ROWS);
@@ -230,11 +241,17 @@ public class DataTable extends JPanel {
       hardWidth += hard;
     }
     lastTier = -1;
-    applyColumnLayout();
+    applyColumnLayoutLocked();
   }
 
   /** Chọn mức co theo bề rộng vùng nhìn: thoải mái, co cột chữ, hoặc cuộn ngang. */
   private void applyColumnLayout() {
+    synchronized (fitLock) {
+      applyColumnLayoutLocked();
+    }
+  }
+
+  private void applyColumnLayoutLocked() {
     int viewport = scrollPane.getViewport().getWidth();
     int tier = viewport <= 0 || viewport >= comfortWidth ? 0 : viewport >= hardWidth ? 1 : 2;
     if (tier == lastTier) {
@@ -303,34 +320,46 @@ public class DataTable extends JPanel {
   }
 
   public void setColumnWidths(int... widths) {
-    TableColumnModel colModel = table.getColumnModel();
-    for (int i = 0; i < Math.min(widths.length, colModel.getColumnCount()); i++) {
-      int w = widths[i];
-      if (w > 0) {
-        colModel.getColumn(i).setPreferredWidth(w);
-        requestedWidths.put(colModel.getColumn(i).getModelIndex(), w);
+    synchronized (fitLock) {
+      TableColumnModel colModel = table.getColumnModel();
+      for (int i = 0; i < Math.min(widths.length, colModel.getColumnCount()); i++) {
+        int w = widths[i];
+        if (w > 0) {
+          colModel.getColumn(i).setPreferredWidth(w);
+          requestedWidths.put(colModel.getColumn(i).getModelIndex(), w);
+        }
       }
     }
-    fitColumns();
+    if (javax.swing.SwingUtilities.isEventDispatchThread()) {
+      fitColumns();
+    } else {
+      scheduleFit();
+    }
   }
 
   public void setCodeColumn(int colIndex) {
-    rigidColumns.add(colIndex);
+    synchronized (fitLock) {
+      rigidColumns.add(colIndex);
+    }
     table.getColumnModel().getColumn(colIndex).setCellRenderer(new TableRenderers.CodeRenderer());
     scheduleFit();
   }
 
   public void setMoneyColumn(int colIndex) {
-    rightAlignedColumns.add(colIndex);
-    rigidColumns.add(colIndex);
+    synchronized (fitLock) {
+      rightAlignedColumns.add(colIndex);
+      rigidColumns.add(colIndex);
+    }
     table.getColumnModel().getColumn(colIndex).setCellRenderer(new TableRenderers.MoneyRenderer());
     scheduleFit();
   }
 
   /** Cột số thường (số lượng, số ngày…): căn phải cả nội dung và tiêu đề. */
   public void setNumberColumn(int colIndex) {
-    rightAlignedColumns.add(colIndex);
-    rigidColumns.add(colIndex);
+    synchronized (fitLock) {
+      rightAlignedColumns.add(colIndex);
+      rigidColumns.add(colIndex);
+    }
     table.getColumnModel().getColumn(colIndex).setCellRenderer(new TableRenderers.NumberRenderer());
     scheduleFit();
   }
@@ -341,7 +370,9 @@ public class DataTable extends JPanel {
 
   public void setCustomRenderer(int colIndex, TableCellRenderer renderer) {
     if (renderer instanceof TableRenderers.PillRenderer) {
-      rigidColumns.add(colIndex);
+      synchronized (fitLock) {
+        rigidColumns.add(colIndex);
+      }
     }
     table.getColumnModel().getColumn(colIndex).setCellRenderer(renderer);
     scheduleFit();
@@ -361,7 +392,9 @@ public class DataTable extends JPanel {
     table.getColumnModel().getColumn(colIndex).setCellRenderer(cell);
     table.getColumnModel().getColumn(colIndex).setCellEditor(cell);
     // Bảng tự co cột theo chiều rộng còn lại; không cho cột thao tác co đến mức cắt mất nút.
-    rigidColumns.add(colIndex);
+    synchronized (fitLock) {
+      rigidColumns.add(colIndex);
+    }
     table.getColumnModel().getColumn(colIndex).setMinWidth(cell.doRongToiThieu());
     scheduleFit();
   }

@@ -39,6 +39,7 @@ public final class PagedLoader<T> {
   private int tongSo;
   private int trang = 1;
   private int phien;
+  private int yeuCau;
 
   /**
    * @param pagination thanh phân trang của bảng
@@ -132,10 +133,16 @@ public final class PagedLoader<T> {
   private void boDem() {
     daTai.clear();
     phien++;
+    yeuCau++;
   }
 
   private void hien(int trangCanHien) {
+    hien(trangCanHien, 1);
+  }
+
+  private void hien(int trangCanHien, int trangSauKhiDem) {
     int so = Math.max(1, trangCanHien);
+    int maYeuCau = ++yeuCau;
     List<T> coSan = daTai.get(so);
     if (coSan != null || nguon == null) {
       apDung(so, coSan == null ? List.of() : coSan);
@@ -144,7 +151,7 @@ public final class PagedLoader<T> {
     int phienYeuCau = phien;
     Nguon<T> nguonYeuCau = nguon;
     if (!nen) {
-      nhan(phienYeuCau, so, nguonYeuCau.tai((so - 1) * kichThuoc, kichThuoc));
+      nhan(phienYeuCau, maYeuCau, so, trangSauKhiDem, nguonYeuCau.tai((so - 1) * kichThuoc, kichThuoc));
       return;
     }
     khiDangTai.run();
@@ -156,30 +163,53 @@ public final class PagedLoader<T> {
 
       @Override
       protected void done() {
+        if (phienYeuCau != phien || maYeuCau != yeuCau) {
+          return;
+        }
         try {
-          nhan(phienYeuCau, so, get());
+          nhan(phienYeuCau, maYeuCau, so, trangSauKhiDem, get());
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
+          khoiPhucThanhPhanTrang();
           khiLoi.accept(e);
         } catch (ExecutionException e) {
+          khoiPhucThanhPhanTrang();
           khiLoi.accept(e.getCause() == null ? e : e.getCause());
         }
       }
     }.execute();
   }
 
-  private void nhan(int phienYeuCau, int so, Trang<T> ketQua) {
-    if (phienYeuCau != phien) {
-      return; // người dùng đã tìm kiếm lại trong lúc chờ
+  private void khoiPhucThanhPhanTrang() {
+    int tu = (trang - 1) * kichThuoc + 1;
+    pagination.setPageData(trang, Pagination.totalPages(tongSo, kichThuoc), dongHienTai.isEmpty()
+        ? "Không có " + donVi + " nào"
+        : "Hiển thị " + tu + "–" + (tu + dongHienTai.size() - 1) + " trên " + tongSo + " " + donVi);
+  }
+
+  private void nhan(int phienYeuCau, int maYeuCau, int so, int trangSauKhiDem, Trang<T> ketQua) {
+    if (phienYeuCau != phien || maYeuCau != yeuCau) {
+      return; // người dùng đã tìm kiếm lại hoặc chuyển sang trang khác trong lúc chờ
     }
     tongSo = ketQua.tongSo();
     int soTrang = Pagination.totalPages(tongSo, kichThuoc);
     if (ketQua.dong().isEmpty() && so > 1) {
-      // Trang đang xem không còn dòng nào (vừa xóa dòng cuối, hoặc dữ liệu đã thay đổi): về trang gần nhất còn dữ liệu.
-      hien(tongSo == 0 ? 1 : Math.min(so - 1, soTrang));
+      daTai.clear();
+      if (tongSo == 0) {
+        // COUNT(*) OVER() trên một OFFSET ngoài phạm vi không trả về dòng chứa tổng số.
+        // Đọc trang đầu để lấy số trang thật rồi quay lại trang cuối còn dữ liệu.
+        hien(1, so - 1);
+      } else {
+        hien(Math.min(so - 1, soTrang));
+      }
       return;
     }
     daTai.put(so, List.copyOf(ketQua.dong()));
+    int trangDich = Math.min(trangSauKhiDem, soTrang);
+    if (trangDich > 1) {
+      hien(trangDich);
+      return;
+    }
     apDung(so, daTai.get(so));
   }
 

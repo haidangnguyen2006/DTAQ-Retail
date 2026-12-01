@@ -22,6 +22,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.FileSizeFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.time.Instant;
@@ -34,6 +35,8 @@ import java.time.format.ResolverStyle;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingWorker;
@@ -98,8 +101,10 @@ public final class BackupPage implements Page {
 
     PageHeader header = new PageHeader(
         "Sao lưu dữ liệu",
-        "Tạo bản sao lưu toàn bộ cơ sở dữ liệu theo FR015 và theo dõi các bản sao lưu hiện có.");
+        null);
+    backupBtn.setShortcutKey("F8");
     backupBtn.addActionListener(e -> saoLuuNgay());
+    saveConfigBtn.setShortcutKey("Ctrl+S");
     saveConfigBtn.addActionListener(e -> luuCauHinh());
     header.setTrailing(backupBtn);
     view.add(header, "growx, wrap");
@@ -131,7 +136,7 @@ public final class BackupPage implements Page {
 
   private Card buildConfigCard() {
     FormField folderField = readOnlyField(
-        "Thư mục sao lưu", BackupConfig.thuMucBackup().toAbsolutePath().toString());
+        "Thư mục sao lưu", BackupConfig.thuMucBackup().toAbsolutePath().normalize().toString());
     FormField keepDaysField = readOnlyField(
         "Số ngày giữ bản sao lưu", BackupConfig.soNgayGiu() + " ngày");
 
@@ -153,19 +158,19 @@ public final class BackupPage implements Page {
 
     if (BackupConfig.biGhiDeBoiMoiTruong()) {
       body.add(new InfoCallout(InfoCallout.Kind.WARNING,
-          "Giờ chạy/chu kỳ đang bị ghi đè bởi biến môi trường hoặc -D; thay đổi trên giao diện "
-              + "sẽ được lưu nhưng không có hiệu lực."),
+          "Lịch sao lưu hiện đang dùng cấu hình cố định của hệ thống. Thay đổi tại đây "
+              + "được lưu lại nhưng chưa áp dụng ngay."),
           "growx, span 4, wrap");
     }
 
     body.add(new InfoCallout(InfoCallout.Kind.INFO,
-        "Bản sao lưu chứa toàn bộ cơ sở dữ liệu, bao gồm mã băm mật khẩu BCrypt của tài khoản. "
-            + "Không chia sẻ tệp sao lưu cho người khác hoặc ra ngoài hệ thống."),
+        "Bản sao lưu chứa toàn bộ dữ liệu cửa hàng và thông tin tài khoản. "
+            + "Vui lòng lưu trữ an toàn và không chia sẻ ra bên ngoài."),
         "growx, span 4");
 
     Card card = Card.section(
         "Cấu hình sao lưu",
-        "Giờ chạy và chu kỳ có thể sửa rồi bấm “Lưu cấu hình”; các khóa khác đọc từ tệp cấu hình.",
+        "Điều chỉnh giờ chạy và chu kỳ sao lưu tự động.",
         null);
     card.setBody(body);
     return card;
@@ -391,6 +396,13 @@ public final class BackupPage implements Page {
       case SUCCESS -> "Thành công";
       case FAILED -> "Thất bại";
     };
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshBackups", this::taiDanhSach);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.SAVE, "saveBackupConfig", saveConfigBtn);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.COMPLETE, "backupNow", backupBtn);
   }
 
   @Override

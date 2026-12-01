@@ -50,14 +50,14 @@ public class PlaceholderPage implements Page {
     view.setBackground(DtaqColors.BG_APP);
 
     PageHeader header = new PageHeader(
-        title, "Chức năng đang được hoàn thiện theo đặc tả Use Case.");
+        title, null);
     view.add(header, "growx, wrap");
 
     Card card = Card.standard();
     card.setBody(new EmptyState(
         iconName,
         "Đang phát triển giao diện",
-        "Chức năng “" + title + "” sẽ được hoàn thiện cùng Use Case tương ứng."));
+        "Chức năng “" + title + "” đang được cập nhật."));
     view.add(card, "grow, push");
   }
 

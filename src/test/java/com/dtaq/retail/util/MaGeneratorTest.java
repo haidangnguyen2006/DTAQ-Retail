@@ -86,6 +86,37 @@ class MaGeneratorTest {
   }
 
   @Test
+  @DisplayName("RB02: xóa danh mục có số lớn nhất thì mã kế tiếp không tái sử dụng mã đã xóa")
+  void xoaDanhMucLonNhatKhongTaiSuDungMa() throws SQLException {
+    try (PreparedStatement ps = ketNoi.prepareStatement("SELECT to_regclass('\"BoDemMa\"')");
+        ResultSet rs = ps.executeQuery()) {
+      Assumptions.assumeTrue(rs.next() && rs.getString(1) != null, "V18 chưa được áp dụng");
+    }
+    int nam = 2031;
+    ketNoi.setAutoCommit(false);
+    try {
+      String ma = MaGenerator.next(ketNoi, "DanhMucSanPham", "maDanhMuc", "DM", nam);
+      try (PreparedStatement ps = ketNoi.prepareStatement(
+          "INSERT INTO \"DanhMucSanPham\" (\"maDanhMuc\", \"tenDanhMuc\") VALUES (?, ?)")) {
+        ps.setString(1, ma);
+        ps.setString(2, "Kiểm thử RB02 " + ma);
+        ps.executeUpdate();
+      }
+      try (PreparedStatement ps = ketNoi.prepareStatement(
+          "DELETE FROM \"DanhMucSanPham\" WHERE \"maDanhMuc\" = ?")) {
+        ps.setString(1, ma);
+        assertEquals(1, ps.executeUpdate());
+      }
+
+      assertEquals(maMongDoi("DM", nam, soThuTu(ma) + 1),
+          MaGenerator.next(ketNoi, "DanhMucSanPham", "maDanhMuc", "DM", nam));
+    } finally {
+      ketNoi.rollback();
+      ketNoi.setAutoCommit(true);
+    }
+  }
+
+  @Test
   @DisplayName("Tên bảng chứa ký tự SQL bị từ chối")
   void tuChoiTenBangKhongHopLe() {
     assertThrows(IllegalArgumentException.class, () -> MaGenerator.next(

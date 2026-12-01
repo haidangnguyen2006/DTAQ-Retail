@@ -20,6 +20,20 @@ public interface KhachHangDao {
    */
   Optional<KhachHang> findBySdt(String soDienThoai);
 
+  /** Tìm hồ sơ bằng mã khách hàng bất biến. */
+  default Optional<KhachHang> findById(String maKH) {
+    return findAll().stream().filter(khach -> khach.maKH().equals(maKH)).findFirst();
+  }
+
+  /**
+   * Tìm khách hàng theo số điện thoại trên chính kết nối giao dịch đang mở của bên gọi.
+   *
+   * <p>Tránh mở kết nối thứ hai từ bể kết nối khi giao dịch đang giữ khóa.
+   */
+  default Optional<KhachHang> findBySdt(Connection ketNoi, String soDienThoai) {
+    return findBySdt(soDienThoai);
+  }
+
   /**
    * Một trang khách hàng sắp theo mã, không lọc.
    *

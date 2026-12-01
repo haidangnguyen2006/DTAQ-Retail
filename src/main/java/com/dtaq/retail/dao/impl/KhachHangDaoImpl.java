@@ -22,6 +22,8 @@ public final class KhachHangDaoImpl implements KhachHangDao {
   private static final String SELECT_BY_SDT =
       SELECT_COT + " WHERE \"soDienThoai\" = ? ORDER BY \"maKH\" LIMIT 1";
 
+  private static final String SELECT_BY_ID = SELECT_COT + " WHERE \"maKH\" = ?";
+
   private static final String SELECT_ALL = SELECT_COT + " ORDER BY \"maKH\"";
 
   private static final String INSERT_KHACH_HANG =
@@ -44,9 +46,31 @@ public final class KhachHangDaoImpl implements KhachHangDao {
   }
 
   @Override
-  public Optional<KhachHang> findBySdt(String soDienThoai) {
+  public Optional<KhachHang> findById(String maKH) {
     try (Connection connection = dataSource.getConnection();
-        PreparedStatement statement = connection.prepareStatement(SELECT_BY_SDT)) {
+        PreparedStatement statement = connection.prepareStatement(SELECT_BY_ID)) {
+      statement.setString(1, maKH);
+      try (ResultSet resultSet = statement.executeQuery()) {
+        return resultSet.next() ? Optional.of(mapKhachHang(resultSet)) : Optional.empty();
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể tra cứu khách hàng theo mã", e);
+    }
+  }
+
+  @Override
+  public Optional<KhachHang> findBySdt(String soDienThoai) {
+    try (Connection connection = dataSource.getConnection()) {
+      return findBySdt(connection, soDienThoai);
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể tra cứu khách hàng theo số điện thoại", e);
+    }
+  }
+
+  @Override
+  public Optional<KhachHang> findBySdt(Connection ketNoi, String soDienThoai) {
+    Objects.requireNonNull(ketNoi, "ketNoi");
+    try (PreparedStatement statement = ketNoi.prepareStatement(SELECT_BY_SDT)) {
       statement.setString(1, soDienThoai);
       try (ResultSet resultSet = statement.executeQuery()) {
         if (!resultSet.next()) {

@@ -1,5 +1,6 @@
 package com.dtaq.retail.ui.page.report;
 
+import com.dtaq.retail.ui.component.ExcelFileChoosers;
 import com.dtaq.retail.ui.component.BarChartPanel;
 import com.dtaq.retail.controller.ThongKeDoanhThuController;
 import com.dtaq.retail.ui.component.Card;
@@ -14,6 +15,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
 import com.dtaq.retail.ui.theme.DtaqIcons;
@@ -29,13 +31,14 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JOptionPane;
 import javax.swing.SwingWorker;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import net.miginfocom.swing.MigLayout;
 
 /**
@@ -46,7 +49,7 @@ import net.miginfocom.swing.MigLayout;
  */
 public class RevenueStatisticsPage implements Page {
 
-  private static final String NOT_CONNECTED_TIP = "Chức năng đang được kết nối dữ liệu";
+  private static final String NOT_CONNECTED_TIP = "Tính năng tạm thời chưa khả dụng";
   private static final String PERIOD_PLACEHOLDER = "Chọn kỳ báo cáo";
   private static final String[] GRANULARITY_TITLES = {
       "Doanh thu theo ngày", "Doanh thu theo tuần", "Doanh thu theo tháng"};
@@ -73,11 +76,11 @@ public class RevenueStatisticsPage implements Page {
   private final DtaqButton exportButton = DtaqButton.secondary("Xuất Excel", "download");
   private final JPanel alertBanner;
   private final JLabel alertCountLabel = new JLabel();
-  private final KpiCard kpiRevenue = new KpiCard("Tổng doanh thu trong kỳ", "—", null).withIcon("trending-up", com.dtaq.retail.ui.theme.DtaqColors.CHART_1);
+  private final KpiCard kpiRevenue = new KpiCard("Tổng tiền thanh toán", "—", null).withIcon("trending-up", com.dtaq.retail.ui.theme.DtaqColors.CHART_1);
   private static final String CAPTION_PRETAX = "Đã trừ hoàn trả và đổi hàng";
   private static final String CAPTION_TAX = "Thuế VAT theo từng nhóm hàng";
   private static final String KHONG_PHAT_SINH = "Không có phát sinh trong kỳ";
-  private final KpiCard kpiPretax = new KpiCard("Tổng tiền hàng trước thuế", "—", CAPTION_PRETAX).withIcon("banknote", com.dtaq.retail.ui.theme.DtaqColors.CHART_3);
+  private final KpiCard kpiPretax = new KpiCard("Doanh thu trước thuế", "—", CAPTION_PRETAX).withIcon("banknote", com.dtaq.retail.ui.theme.DtaqColors.CHART_3);
   private final KpiCard kpiTax = new KpiCard("Tổng tiền thuế phát sinh", "—", CAPTION_TAX).withIcon("badge-percent", com.dtaq.retail.ui.theme.DtaqColors.CHART_4);
   private final KpiCard kpiOrders = new KpiCard("Hóa đơn bán lẻ thành công", "—", null).withIcon("receipt-text", com.dtaq.retail.ui.theme.DtaqColors.CHART_5);
   private final JLabel barTitle = new JLabel(GRANULARITY_TITLES[0]);
@@ -105,10 +108,11 @@ public class RevenueStatisticsPage implements Page {
     view.setBackground(DtaqColors.BG_APP);
 
     PageHeader header = new PageHeader(
-        "Thống kê doanh thu", "Theo dõi chỉ số kinh doanh và phân bổ ngành hàng toàn hệ thống.");
+        "Thống kê doanh thu", null);
     periodButton.setToolTipText(NOT_CONNECTED_TIP);
     periodButton.setEnabled(false);
     periodButton.addActionListener(e -> openPeriodDialog());
+    exportButton.setShortcutKey("Ctrl+E");
     exportButton.setEnabled(false);
     exportButton.setToolTipText(controller == null ? NOT_CONNECTED_TIP : null);
     exportButton.addActionListener(e -> exportReport());
@@ -180,12 +184,12 @@ public class RevenueStatisticsPage implements Page {
           hienLoiTaiBaoCao();
         } catch (ExecutionException e) {
           if (e.getCause() instanceof SecurityException) {
-            showError("Chỉ Quản lý được xem thống kê doanh thu");
+            hienLoiTaiBaoCao("Chỉ Quản lý được xem thống kê doanh thu");
           } else {
-            hienLoiTaiBaoCao();
+            hienLoiTaiBaoCao("Không thể tải dữ liệu thống kê doanh thu.");
           }
         } catch (SecurityException e) {
-          showError("Chỉ Quản lý được xem thống kê doanh thu");
+          hienLoiTaiBaoCao("Chỉ Quản lý được xem thống kê doanh thu");
         }
       }
     }.execute();
@@ -193,26 +197,30 @@ public class RevenueStatisticsPage implements Page {
 
   /** Xóa số liệu cũ để không hiển thị nhầm báo cáo của kỳ trước khi tải thất bại. */
   private void hienLoiTaiBaoCao() {
+    hienLoiTaiBaoCao("Không thể tải dữ liệu thống kê doanh thu.");
+  }
+
+  private void hienLoiTaiBaoCao(String thongBao) {
     baoCao = null;
     renderSummary(null);
     renderDailyRevenue(null);
     renderTopProductLines(null);
     exportButton.setEnabled(false);
-    showError("Không thể tải dữ liệu thống kê doanh thu.");
+    showError(thongBao);
   }
 
   private void exportReport() {
-    if (controller == null || baoCao == null) return;
-    JFileChooser chooser = new JFileChooser();
-    chooser.setDialogTitle("Xuất thống kê doanh thu");
-    chooser.setFileFilter(new FileNameExtensionFilter("Excel Workbook (*.xlsx)", "xlsx"));
+    ThongKeDoanhThuController.BaoCao hienThi = baoCao;
+    if (controller == null || hienThi == null) return;
+    JFileChooser chooser = ExcelFileChoosers.taoHopThoaiXuat(
+        "Xuất báo cáo thống kê doanh thu", null);
     if (chooser.showSaveDialog(view) != JFileChooser.APPROVE_OPTION) return;
     File selected = chooser.getSelectedFile();
     File target = selected.getName().toLowerCase().endsWith(".xlsx") ? selected
         : new File(selected.getParentFile(), selected.getName() + ".xlsx");
     exportButton.setEnabled(false);
     new SwingWorker<Void, Void>() {
-      @Override protected Void doInBackground() { controller.xuatExcel(target, baoCao); return null; }
+      @Override protected Void doInBackground() { controller.xuatExcel(target, hienThi); return null; }
       @Override protected void done() {
         exportButton.setEnabled(baoCao != null);
         try { get(); JOptionPane.showMessageDialog(view,"Xuất báo cáo Excel thành công","Xuất báo cáo",JOptionPane.INFORMATION_MESSAGE); }
@@ -387,10 +395,25 @@ public class RevenueStatisticsPage implements Page {
   }
 
   @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshRevenueStats", () -> {
+      if (controller != null) {
+        taiBaoCao();
+      }
+    });
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.EXPORT, "exportRevenueStats", exportButton);
+  }
+
+  @Override
   public void onShow() {
     if (controller != null) {
       taiBaoCao();
     }
+  }
+
+  @Override
+  public void onHide() {
+    maYeuCau++;
   }
 
   @Override

@@ -14,6 +14,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -132,15 +133,20 @@ public class KhuyenMaiDaoImpl implements KhuyenMaiDao {
     if (maKM == null || maKM.isBlank()) {
       return Optional.empty();
     }
-    try (Connection connection = dataSource.getConnection();
-        PreparedStatement statement = connection.prepareStatement(SELECT_BY_ID)) {
-      statement.setString(1, maKM.trim());
-      try (ResultSet resultSet = statement.executeQuery()) {
-        Map<String, KhuyenMaiAccumulator> rows = readKhuyenMai(resultSet);
-        return rows.values().stream().findFirst().map(KhuyenMaiAccumulator::toEntity);
-      }
+    try (Connection connection = dataSource.getConnection()) {
+      return findById(connection, maKM.trim());
     } catch (SQLException e) {
       throw new DataAccessException("Không thể tra cứu khuyến mãi theo mã: " + maKM, e);
+    }
+  }
+
+  private Optional<KhuyenMai> findById(Connection connection, String maKM) throws SQLException {
+    try (PreparedStatement statement = connection.prepareStatement(SELECT_BY_ID)) {
+      statement.setString(1, maKM);
+      try (ResultSet resultSet = statement.executeQuery()) {
+        return readKhuyenMai(resultSet).values().stream()
+            .findFirst().map(KhuyenMaiAccumulator::toEntity);
+      }
     }
   }
 
@@ -186,11 +192,12 @@ public class KhuyenMaiDaoImpl implements KhuyenMaiDao {
         ) may
         WHERE dsp."trangThaiKinhDoanh" = true
         """.formatted(dieuKienNgay);
+    List<String> dsDanhMuc = maDanhMuc == null ? List.of() : maDanhMuc;
     if (maDongSP != null) {
       sql += " AND dsp.\"maDongSP\" = ?";
-    } else if (!maDanhMuc.isEmpty()) {
+    } else if (!dsDanhMuc.isEmpty()) {
       sql += " AND dsp.\"maDanhMuc\" IN ("
-          + String.join(", ", Collections.nCopies(maDanhMuc.size(), "?")) + ")";
+          + String.join(", ", Collections.nCopies(dsDanhMuc.size(), "?")) + ")";
     }
     if (ngayNhapMuonNhat != null) {
       sql += " AND may.\"soMay\" > 0";
@@ -205,7 +212,7 @@ public class KhuyenMaiDaoImpl implements KhuyenMaiDao {
       if (maDongSP != null) {
         statement.setString(index++, maDongSP);
       } else {
-        for (String ma : maDanhMuc) {
+        for (String ma : dsDanhMuc) {
           statement.setString(index++, ma);
         }
       }
@@ -287,6 +294,10 @@ public class KhuyenMaiDaoImpl implements KhuyenMaiDao {
     try (Connection connection = dataSource.getConnection()) {
       connection.setAutoCommit(false);
       try {
+        khoaChuongTrinh(connection, maKM);
+        if (km.dangApDung()) {
+          kiemTraChongLanKhiGhi(connection, km);
+        }
         try (PreparedStatement statement = connection.prepareStatement(UPDATE)) {
           statement.setString(1, km.tenKM().trim());
           statement.setDate(2, Date.valueOf(km.ngayBatDau()));
@@ -329,16 +340,68 @@ public class KhuyenMaiDaoImpl implements KhuyenMaiDao {
     if (maKM == null || maKM.isBlank()) {
       throw new IllegalArgumentException("Mã khuyến mãi không được để trống");
     }
-    try (Connection connection = dataSource.getConnection();
-        PreparedStatement statement = connection.prepareStatement(UPDATE_TRANG_THAI_AP_DUNG)) {
-      statement.setBoolean(1, dangApDung);
-      statement.setString(2, maKM.trim());
-      int affected = statement.executeUpdate();
-      if (affected == 0) {
-        throw new DataAccessException("Không tìm thấy chương trình khuyến mãi để đổi trạng thái: " + maKM);
+    String ma = maKM.trim();
+    try (Connection connection = dataSource.getConnection()) {
+      connection.setAutoCommit(false);
+      try {
+        khoaChuongTrinh(connection, ma);
+        if (dangApDung) {
+          KhuyenMai hienTai = findById(connection, ma)
+              .orElseThrow(() -> new DataAccessException("Không tìm thấy chương trình khuyến mãi"));
+          if (!hienTai.dangApDung()) {
+            kiemTraChongLanKhiGhi(connection, hienTai);
+          }
+        }
+        try (PreparedStatement statement = connection.prepareStatement(UPDATE_TRANG_THAI_AP_DUNG)) {
+          statement.setBoolean(1, dangApDung);
+          statement.setString(2, ma);
+          statement.executeUpdate();
+        }
+        connection.commit();
+      } catch (SQLException | RuntimeException e) {
+        try {
+          connection.rollback();
+        } catch (SQLException rollbackError) {
+          e.addSuppressed(rollbackError);
+        }
+        throw e;
       }
     } catch (SQLException e) {
       handleSqlException("Không thể cập nhật trạng thái áp dụng khuyến mãi", e);
+    }
+  }
+
+  private void khoaChuongTrinh(Connection conn, String maKM) throws SQLException {
+    try (PreparedStatement statement = conn.prepareStatement(
+        "SELECT 1 FROM \"KhuyenMai\" WHERE \"maKM\" = ? FOR NO KEY UPDATE")) {
+      statement.setString(1, maKM);
+      try (ResultSet rs = statement.executeQuery()) {
+        if (!rs.next()) {
+          throw new DataAccessException("Không tìm thấy chương trình khuyến mãi");
+        }
+      }
+    }
+  }
+
+  @Override
+  public void khoaDongApDung(Connection conn, Collection<String> maDongs) throws SQLException {
+    try (PreparedStatement lock =
+        conn.prepareStatement("SELECT pg_advisory_xact_lock(hashtext(?))")) {
+      for (String ma : maDongs.stream().map(String::trim).distinct().sorted().toList()) {
+        lock.setString(1, "KhuyenMai:" + ma);
+        lock.execute();
+      }
+    }
+  }
+
+  private void kiemTraChongLanKhiGhi(Connection conn, KhuyenMai km) throws SQLException {
+    List<String> maDongs = km.chiTiet().stream()
+        .map(row -> row.dongSanPham().maDongSP()).toList();
+    khoaDongApDung(conn, maDongs);
+    for (String maDong : maDongs) {
+      if (existsChongLan(conn, maDong, km.ngayBatDau(), km.ngayKetThuc(), km.maKM())) {
+        throw new DataAccessException("Dòng sản phẩm đã có khuyến mãi trong cùng thời gian: " + maDong);
+      }
     }
   }
 
@@ -363,8 +426,25 @@ public class KhuyenMaiDaoImpl implements KhuyenMaiDao {
     if (maDongSP == null || maDongSP.isBlank() || ngayBatDau == null || ngayKetThuc == null) {
       return false;
     }
-    try (Connection connection = dataSource.getConnection();
-        PreparedStatement statement = connection.prepareStatement(EXISTS_CHONG_LAN)) {
+    try (Connection connection = dataSource.getConnection()) {
+      return existsChongLan(connection, maDongSP, ngayBatDau, ngayKetThuc, excludeMaKM);
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể kiểm tra chồng lấn thời gian khuyến mãi", e);
+    }
+  }
+
+  @Override
+  public boolean existsChongLan(
+      Connection connection,
+      String maDongSP,
+      LocalDate ngayBatDau,
+      LocalDate ngayKetThuc,
+      String excludeMaKM) {
+    if (maDongSP == null || maDongSP.isBlank() || ngayBatDau == null || ngayKetThuc == null) {
+      return false;
+    }
+    Objects.requireNonNull(connection, "connection");
+    try (PreparedStatement statement = connection.prepareStatement(EXISTS_CHONG_LAN)) {
       statement.setString(1, maDongSP.trim());
       statement.setDate(2, Date.valueOf(ngayBatDau));
       statement.setDate(3, Date.valueOf(ngayKetThuc));

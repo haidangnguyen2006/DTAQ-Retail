@@ -49,6 +49,16 @@ class KhachHangDaoImplTest {
   }
 
   @Test
+  @DisplayName("Tìm theo mã trả về đầy đủ hồ sơ khách hàng")
+  void findByIdReturnsFullCustomerProfile() {
+    KhachHang theoSdt = dao.findBySdt(SDT_MAU).orElseThrow();
+    KhachHang theoMa = dao.findById(MA_KH_MAU).orElseThrow();
+    assertEquals(theoSdt.diaChi(), theoMa.diaChi());
+    assertFalse(theoMa.diaChi().isBlank());
+    assertTrue(dao.findById("KH-0000-000000").isEmpty());
+  }
+
+  @Test
   @DisplayName("Tìm khách với SĐT không tồn tại trả về rỗng")
   void findBySdtUnknownIsEmpty() {
     assertTrue(dao.findBySdt("0999999999999").isEmpty());
@@ -138,6 +148,28 @@ class KhachHangDaoImplTest {
   void updateUnknownThrows() {
     assertThrows(DataAccessException.class,
         () -> dao.update(new KhachHang("KH-9999-999999", "Không có", "0988000004", null)));
+  }
+
+  @Test
+  @DisplayName("Chỉ mục duy nhất chặn hai hồ sơ khách hàng mang cùng số điện thoại")
+  void capNhatTrungSdtBiChanBoiChiMucDuyNhat() throws SQLException {
+    try (Connection ketNoi = ConnectDB.getDataSource().getConnection();
+        PreparedStatement ps = ketNoi.prepareStatement(
+            "SELECT to_regclass('uq_khachhang_sodienthoai')");
+        ResultSet rs = ps.executeQuery()) {
+      Assumptions.assumeTrue(rs.next() && rs.getString(1) != null, "V18 chưa được áp dụng");
+    }
+    Assumptions.assumeTrue(dao.findBySdt(SDT_MAU).isPresent(), "seed V4 chưa được áp dụng");
+    xoaKhachHangKiemThu();
+    try {
+      dao.insert(new KhachHang(MA_KH_KIEM_THU, "Khách kiểm thử trùng", "0988000099", null));
+      DataAccessException loi = assertThrows(DataAccessException.class,
+          () -> dao.update(new KhachHang(MA_KH_KIEM_THU, "Khách kiểm thử trùng", SDT_MAU, null)));
+      assertTrue(loi.getCause() instanceof SQLException sqlEx && "23505".equals(sqlEx.getSQLState()),
+          "phải nhận mã lỗi PostgreSQL 23505 khi trùng SĐT");
+    } finally {
+      xoaKhachHangKiemThu();
+    }
   }
 
   private int demKhachHang(Connection ketNoi, String maKH) throws SQLException {

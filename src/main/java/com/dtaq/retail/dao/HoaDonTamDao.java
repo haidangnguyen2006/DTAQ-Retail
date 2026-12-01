@@ -72,6 +72,18 @@ public interface HoaDonTamDao {
   Optional<HoaDonTam> findById(String maTam);
 
   /**
+   * Nhận một bản tạm để tiếp tục lập hóa đơn nếu nội dung vẫn giống lần đọc trước.
+   * Kho dùng chung phải thực hiện phép so sánh và xóa dưới cùng một khóa.
+   */
+  default boolean nhanNeuKhongDoi(HoaDonTam banDaDoc) {
+    if (findById(banDaDoc.maTam()).filter(banDaDoc::equals).isEmpty()) {
+      return false;
+    }
+    xoa(banDaDoc.maTam());
+    return true;
+  }
+
+  /**
    * Xóa hóa đơn tạm theo mã; không báo lỗi nếu mã không tồn tại.
    *
    * @param maTam mã hóa đơn tạm

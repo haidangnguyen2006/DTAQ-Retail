@@ -16,6 +16,9 @@ import java.sql.Connection;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +34,7 @@ class KhuyenMaiDaoImplTest {
   private static final String DONG_SP_SEED = "DSP-2026-000003";
 
   private static final String MA_KM_TEST = "KM-TEST-999";
+  private static final String MA_KM_THU_HAI = "KM-TEST-998";
   private static final String DONG_SP_TEST = "DSP-2026-000001";
 
   private KhuyenMaiDaoImpl dao;
@@ -51,8 +55,9 @@ class KhuyenMaiDaoImplTest {
 
   private void cleanUpTestData() {
     try (Connection conn = ConnectDB.getDataSource().getConnection();
-        var ps = conn.prepareStatement("DELETE FROM \"KhuyenMai\" WHERE \"maKM\" = ?")) {
+        var ps = conn.prepareStatement("DELETE FROM \"KhuyenMai\" WHERE \"maKM\" IN (?, ?)")) {
       ps.setString(1, MA_KM_TEST);
+      ps.setString(2, MA_KM_THU_HAI);
       ps.executeUpdate();
     } catch (Exception ignored) {
     }
@@ -248,6 +253,41 @@ class KhuyenMaiDaoImplTest {
 
     dao.updateTrangThaiApDung(MA_KM_TEST, false);
     assertFalse(dao.findById(MA_KM_TEST).orElseThrow().dangApDung());
+  }
+
+  @Test
+  void chiMotKhuyenMaiDuocKichHoatKhiChongLanDongThoi() throws Exception {
+    DongSanPham dong = new DongSanPham(
+        DONG_SP_TEST, null, null, null, 0, null, null, true, null, null);
+    LocalDate batDau = LocalDate.of(2099, 1, 1);
+    for (String ma : List.of(MA_KM_TEST, MA_KM_THU_HAI)) {
+      dao.insert(new KhuyenMai(ma, "Khuyến mãi thử", batDau, batDau.plusDays(2),
+          BigDecimal.TEN, null, false, dong));
+    }
+
+    CountDownLatch batDauDongThoi = new CountDownLatch(1);
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      var first = pool.submit(() -> kichHoatSauKhiCho(MA_KM_TEST, batDauDongThoi));
+      var second = pool.submit(() -> kichHoatSauKhiCho(MA_KM_THU_HAI, batDauDongThoi));
+      batDauDongThoi.countDown();
+      assertTrue(first.get(5, TimeUnit.SECONDS) ^ second.get(5, TimeUnit.SECONDS));
+    }
+    long dangApDung = dao.findByDongSanPham(DONG_SP_TEST).stream()
+        .filter(km -> List.of(MA_KM_TEST, MA_KM_THU_HAI).contains(km.maKM()))
+        .filter(KhuyenMai::dangApDung)
+        .count();
+    assertEquals(1L, dangApDung);
+  }
+
+  private boolean kichHoatSauKhiCho(String ma, CountDownLatch batDau) throws InterruptedException {
+    batDau.await();
+    try {
+      dao.updateTrangThaiApDung(ma, true);
+      return true;
+    } catch (DataAccessException e) {
+      assertTrue(e.getMessage().contains("cùng thời gian"), e.getMessage());
+      return false;
+    }
   }
 
   @Test

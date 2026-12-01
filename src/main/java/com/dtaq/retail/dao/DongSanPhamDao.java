@@ -50,6 +50,16 @@ public interface DongSanPhamDao {
   }
 
   /**
+   * Cập nhật thông tin cơ bản của dòng sản phẩm mà không ghi đè giá bán và thuế suất (C-08).
+   *
+   * <p>Dùng khi Nhân viên bán hàng sửa tên/danh mục/đơn vị tính/trạng thái kinh doanh để không làm
+   * mất thay đổi giá/thuế đồng thời của Quản lý.
+   */
+  default void updateThongTinCoBan(DongSanPham dongSanPham) {
+    update(dongSanPham);
+  }
+
+  /**
    * Cập nhật số lượng tồn hiện tại của dòng sản phẩm.
    *
    * @param maDongSP mã dòng sản phẩm

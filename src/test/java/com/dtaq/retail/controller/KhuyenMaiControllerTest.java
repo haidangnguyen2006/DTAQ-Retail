@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.dtaq.retail.config.ConnectDB;
+import com.dtaq.retail.dao.impl.DanhMucSanPhamDaoImpl;
+import com.dtaq.retail.dao.impl.DongSanPhamImpl;
+import com.dtaq.retail.dao.impl.KhuyenMaiDaoImpl;
 import com.dtaq.retail.dao.DongSanPhamDao;
 import com.dtaq.retail.dao.DanhMucSanPhamDao;
 import com.dtaq.retail.dao.KhuyenMaiDao;
@@ -33,6 +37,7 @@ import java.util.Map;
 import java.util.Optional;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -189,6 +194,75 @@ class KhuyenMaiControllerTest {
   }
 
   @Test
+  void tepExcelMauHopLeTaoBonChuongTrinhVaSauLienKet() throws Exception {
+    Assumptions.assumeTrue(ConnectDB.isAvailable(), "Cơ sở dữ liệu không khả dụng");
+    var ds = ConnectDB.getDataSource();
+    var dao = new KhuyenMaiDaoImpl(ds);
+    var controllerDb = new KhuyenMaiController(dao, new DongSanPhamImpl(ds),
+        new DanhMucSanPhamDaoImpl(ds), ds);
+    var tenMau = List.of("Tháng 12 điện lạnh", "Ưu đãi đầu năm",
+        "Chương trình tạm dừng", "Ưu đãi đồ gia dụng");
+    Assumptions.assumeTrue(dao.findAll().stream().noneMatch(km -> tenMau.contains(km.tenKM())),
+        "Dữ liệu Excel mẫu đã được nhập vào cơ sở dữ liệu");
+
+    var tep = ExcelImporter.doc(
+        new File("docs/test-data/test_nhap_khuyen_mai_hop_le.xlsx"), KhuyenMaiExcel.MAU);
+    var xemTruoc = controllerDb.xemTruocNhapExcel(tep);
+    assertTrue(xemTruoc.hopLe(), () -> xemTruoc.loi().toString());
+    assertEquals(6, xemTruoc.dong().size());
+
+    try {
+      var ketQua = controllerDb.nhapExcel(tep);
+      assertTrue(ketQua.ketQua().hopLe(), () -> ketQua.ketQua().loi().toString());
+      assertEquals(4, ketQua.soChuongTrinh());
+
+      var daNhap = dao.findAll().stream().filter(km -> tenMau.contains(km.tenKM())).toList();
+      assertEquals(4, daNhap.size());
+      assertEquals(6, daNhap.stream().mapToInt(km -> km.chiTiet().size()).sum());
+      assertEquals(List.of("DSP-2026-000013", "DSP-2026-000014", "DSP-2026-000015"),
+          daNhap.stream().filter(km -> km.tenKM().equals("Tháng 12 điện lạnh")).findFirst().orElseThrow()
+              .chiTiet().stream().map(ct -> ct.dongSanPham().maDongSP()).sorted().toList());
+      assertFalse(daNhap.stream().filter(km -> km.tenKM().equals("Chương trình tạm dừng"))
+          .findFirst().orElseThrow().dangApDung());
+    } finally {
+      try (var conn = ds.getConnection();
+          var stmt = conn.prepareStatement("DELETE FROM \"KhuyenMai\" WHERE \"maKM\" = ?")) {
+        for (var km : dao.findAll()) {
+          if (tenMau.contains(km.tenKM())) {
+            stmt.setString(1, km.maKM());
+            stmt.addBatch();
+          }
+        }
+        stmt.executeBatch();
+      }
+      assertTrue(dao.findAll().stream().noneMatch(km -> tenMau.contains(km.tenKM())));
+    }
+  }
+
+  @Test
+  void tepExcelMauLoiBaoDuCacNhomVaKhongGhiDuLieu() {
+    Assumptions.assumeTrue(ConnectDB.isAvailable(), "Cơ sở dữ liệu không khả dụng");
+    var ds = ConnectDB.getDataSource();
+    var dao = new KhuyenMaiDaoImpl(ds);
+    var controllerDb = new KhuyenMaiController(dao, new DongSanPhamImpl(ds),
+        new DanhMucSanPhamDaoImpl(ds), ds);
+    var tep = ExcelImporter.doc(
+        new File("docs/test-data/test_nhap_khuyen_mai_loi.xlsx"), KhuyenMaiExcel.MAU);
+    assertTrue(tep.hopLe(), () -> tep.loi().toString());
+    var maBanDau = dao.findAll().stream().map(KhuyenMai::maKM).sorted().toList();
+
+    var xemTruoc = controllerDb.xemTruocNhapExcel(tep);
+    assertFalse(xemTruoc.hopLe());
+    assertEquals(List.of(1, 3, 5, 6, 7, 8, 9),
+        xemTruoc.loi().stream().map(ExcelImporter.ImportError::soDongExcel).distinct().sorted().toList());
+    assertEquals(8, xemTruoc.loi().size());
+    var ketQua = controllerDb.nhapExcel(tep);
+    assertEquals(0, ketQua.soChuongTrinh());
+    assertEquals(xemTruoc.loi(), ketQua.ketQua().loi());
+    assertEquals(maBanDau, dao.findAll().stream().map(KhuyenMai::maKM).sorted().toList());
+  }
+
+  @Test
   void mauExcelTrongRepoDocDuocVaGomNhieuDong() {
     var tep = ExcelImporter.doc(
         new File("docs/reference/templates/mau_nhap_khuyen_mai.xlsx"), KhuyenMaiExcel.MAU);
@@ -200,8 +274,16 @@ class KhuyenMaiControllerTest {
   }
 
   @Test
-  void banHangDuocNhapMotNhomHaiDongVaBatApDung() {
+  void banHangKhongDuocXemTruocHoacNhapKhuyenMai() {
     CurrentSession.set(nhanVien(LoaiQuyen.NHAN_VIEN_BAN_HANG));
+    var tep = tepNhap(dongNhap(1, "A", MA_DONG));
+    assertThrows(SecurityException.class, () -> controller.xemTruocNhapExcel(tep));
+    assertThrows(SecurityException.class, () -> controller.nhapExcel(tep));
+    assertEquals(0, khuyenMaiDao.soLanInsert);
+  }
+
+  @Test
+  void quanLyDuocNhapMotNhomHaiDongVaBatApDung() {
     var result = controller.nhapExcel(tepNhap(
         dongNhap(1, "A", MA_DONG), dongNhap(2, "A", dongSanPhamThuHai().maDongSP())));
     assertTrue(result.ketQua().hopLe());
@@ -209,6 +291,36 @@ class KhuyenMaiControllerTest {
     assertEquals(1, soLanCommit);
     assertEquals(2, khuyenMaiDao.ds.getFirst().chiTiet().size());
     assertTrue(khuyenMaiDao.ds.getFirst().dangApDung());
+  }
+
+  @Test
+  void tatCaNhomKhongApDungVanNhapKhiDaCoChuongTrinhTrongCungKy() {
+    var dong = dongNhap(1, "A", MA_DONG);
+    var duLieu = new java.util.LinkedHashMap<>(dong.giaTri());
+    duLieu.put(KhuyenMaiExcel.AP_DUNG, false);
+    khuyenMaiDao.chongLan = true;
+
+    var result = controller.nhapExcel(tepNhap(new ImportRow(1, duLieu)));
+
+    assertTrue(result.ketQua().hopLe());
+    assertEquals(1, result.soChuongTrinh());
+    assertFalse(khuyenMaiDao.ds.getFirst().dangApDung());
+    assertEquals(0, khuyenMaiDao.soLanKiemTraChongLan);
+  }
+
+  @Test
+  void chongLanPhatSinhSauXemTruocBiChanKhiXacNhan() {
+    var tep = tepNhap(dongNhap(1, "A", MA_DONG));
+    assertTrue(controller.xemTruocNhapExcel(tep).hopLe());
+    khuyenMaiDao.chongLanKhiLuu = true;
+
+    var result = controller.nhapExcel(tep);
+
+    assertFalse(result.ketQua().hopLe());
+    assertEquals(KhuyenMaiExcel.MA_DONG, result.ketQua().loi().getFirst().cot());
+    assertEquals(1, soLanRollback);
+    assertEquals(0, soLanCommit);
+    assertEquals(0, khuyenMaiDao.soLanInsert);
   }
 
   @Test
@@ -403,6 +515,11 @@ class KhuyenMaiControllerTest {
           : km);
     }
     @Override public boolean existsTrungMa(String maKM) { return maTrung; }
+    boolean chongLanKhiLuu;
+    @Override public boolean existsChongLan(java.sql.Connection conn, String maDongSP,
+        LocalDate ngayBatDau, LocalDate ngayKetThuc, String excludeMaKM) {
+      return chongLanKhiLuu || existsChongLan(maDongSP, ngayBatDau, ngayKetThuc, excludeMaKM);
+    }
     @Override public boolean existsChongLan(String maDongSP, LocalDate ngayBatDau,
         LocalDate ngayKetThuc, String excludeMaKM) {
       soLanKiemTraChongLan++;

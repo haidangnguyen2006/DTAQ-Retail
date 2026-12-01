@@ -189,6 +189,11 @@ public class RecoveryCoordinator {
     }
 
     for (BackupRecord banGhi : ungVien) {
+      if (!HealthPolicy.duocAutoRestore(lanThu, Instant.now(),
+          HealthConfig.autoRestoreToiDaMoiGio())) {
+        log.warn("Đã đạt giới hạn tự động phục hồi trong lúc thử các bản dự phòng");
+        break;
+      }
       // Mỗi lần thử dùng một mốc riêng, tăng dần, để danh sách gộp theo tập không nuốt mất lượt
       // thử: đồng hồ (nhất là trên Windows) có thể trả cùng một Instant cho hai lần gọi liên tiếp.
       Instant thoiDiemThu = Instant.now();
@@ -206,14 +211,11 @@ public class RecoveryCoordinator {
       try {
         restoreService.phucHoi(banGhi, NGUOI_HE_THONG, true,
             BackupRecord.LoaiSaoLuu.AUTO_RESTORE);
-        ketThucIncident(idSuCo, TrangThai.AUTO_RESTORED, now, banGhi.fileName());
-        if (idSuCo == null) {
-          ghiSuCoDaPhucHoi(report.chiTiet(), banGhi.fileName(), now);
-        }
+        ghiNhanSuCoDaTuPhucHoi(idSuCo, report.chiTiet(), banGhi.fileName(), now);
         AppState.set(AppState.State.NORMAL);
         NotificationService.thongBao("Đã tự động phục hồi",
             "Đã tự động phục hồi từ " + banGhi.fileName());
-        store.ghi(state.withOpenIncident(null).withAutoRestoreAttempts(lanThu)
+        store.ghi(state.withStreak(Map.of()).withOpenIncident(null).withAutoRestoreAttempts(lanThu)
             .withLastStatus("HEALTHY"));
         log.info("Đã tự động phục hồi cơ sở dữ liệu từ {}", banGhi.fileName());
         return;
@@ -284,6 +286,26 @@ public class RecoveryCoordinator {
    *
    * <p>Chỉ là nỗ lực tối đa: bảng sự cố có thể vẫn chưa sẵn sàng và lỗi chỉ được ghi cảnh báo.
    */
+  /**
+   * Sau khi phục hồi thành công, sự cố tạo trước lúc phục hồi có thể không còn tồn tại trong bản
+   * CSDL đã khôi phục; cập nhật nếu còn khớp, ngược lại chèn bản ghi {@code AUTO_RESTORED} mới.
+   */
+  private void ghiNhanSuCoDaTuPhucHoi(Long idSuCo, String chiTiet, String tepDung, Instant now) {
+    if (idSuCo != null) {
+      try {
+        var hienCo = incidentDao.findById(idSuCo);
+        if (hienCo.isPresent() && hienCo.get().dangCho()
+            && Objects.equals(hienCo.get().detail(), chiTiet)) {
+          ketThucIncident(idSuCo, TrangThai.AUTO_RESTORED, now, tepDung);
+          return;
+        }
+      } catch (RuntimeException e) {
+        log.warn("Không kiểm tra được sự cố {} sau phục hồi: {}", idSuCo, e.getMessage());
+      }
+    }
+    ghiSuCoDaPhucHoi(chiTiet, tepDung, now);
+  }
+
   private void ghiSuCoDaPhucHoi(String chiTiet, String tepDung, Instant now) {
     try {
       incidentDao.insert(new HealthIncident(null, Severity.CRITICAL, chiTiet,
@@ -304,7 +326,7 @@ public class RecoveryCoordinator {
     int toiDa = HealthConfig.soBanDuPhongToiDa();
     List<BackupRecord> ungVien = new ArrayList<>(toiDa);
     for (BackupRecord banGhi : backupService.danhSach()) {
-      if (!banGhi.thanhCong()) {
+      if (!banGhi.thanhCong() || banGhi.loai() == BackupRecord.LoaiSaoLuu.SAFETY) {
         continue;
       }
       try {

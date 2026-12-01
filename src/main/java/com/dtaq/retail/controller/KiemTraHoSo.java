@@ -65,7 +65,8 @@ public final class KiemTraHoSo {
     String so = soDienThoai.replaceAll("[\\s.\\-()]", "");
     if (so.startsWith("+84")) {
       so = "0" + so.substring(3);
-    } else if (so.startsWith("84") && so.length() == 11) {
+    } else if (so.startsWith("84")
+        && (so.length() == 11 || (so.length() == 12 && so.startsWith("842")))) {
       so = "0" + so.substring(2);
     }
     return so;

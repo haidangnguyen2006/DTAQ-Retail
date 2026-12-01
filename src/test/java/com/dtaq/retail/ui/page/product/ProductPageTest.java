@@ -61,7 +61,7 @@ class ProductPageTest {
   void formatDanhMucDisplay_hienThiDocDuoc() {
     DanhMucSanPham danhMuc = new DanhMucSanPham("DM-2026-000001", "Điện tử gia dụng", "Máy giặt mini");
 
-    assertEquals("DM-2026-000001 — Điện tử gia dụng — Máy giặt mini",
+    assertEquals("DM-2026-000001 | Điện tử gia dụng | Máy giặt mini",
         ProductLinesPage.formatDanhMucDisplay(danhMuc));
   }
 

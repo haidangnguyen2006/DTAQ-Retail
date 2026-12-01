@@ -258,10 +258,11 @@ public class ImportPreviewDialog extends ModalDialog {
           if (busy) {
             return;
           }
+          // Đóng trước để hộp thoại chọn tệp kế tiếp không bị hộp thoại modal này che/chặn.
+          dispose();
           if (onChooseAnother != null) {
             onChooseAnother.run();
           }
-          dispose();
         });
     nutXuatLoi.addActionListener(
         e -> {

@@ -36,12 +36,16 @@ public final class OtpCodes {
   }
 
   /**
-   * Băm mã OTP bằng SHA-256 và trả về chuỗi hex chữ thường.
+   * Băm mã OTP mới bằng BCrypt với salt ngẫu nhiên.
    *
    * @param ma mã OTP cần băm
-   * @return chuỗi hex 64 ký tự
+   * @return chuỗi BCrypt đã mã hóa
    */
   public static String bam(String ma) {
+    return PasswordHasher.hash(ma.toCharArray());
+  }
+
+  private static String bamCu(String ma) {
     try {
       MessageDigest digest = MessageDigest.getInstance("SHA-256");
       byte[] bytes = digest.digest(String.valueOf(ma).getBytes(StandardCharsets.UTF_8));
@@ -64,10 +68,14 @@ public final class OtpCodes {
    * @return {@code true} khi khớp; {@code false} khi một trong hai rỗng
    */
   public static boolean khop(String ma, String maBam) {
-    if (ma == null || ma.isBlank() || maBam == null || maBam.isBlank()) {
+    if (ma == null || !ma.matches("[0-9]{6}") || maBam == null) {
       return false;
     }
-    byte[] maDaBam = bam(ma).getBytes(StandardCharsets.UTF_8);
+    if (maBam.startsWith("$2")) {
+      return PasswordHasher.verify(ma.toCharArray(), maBam);
+    }
+    // Phiếu đã phát hành trước khi nâng cấp vẫn dùng được cho đến lúc hết hạn.
+    byte[] maDaBam = bamCu(ma).getBytes(StandardCharsets.UTF_8);
     byte[] maLuuTru = maBam.getBytes(StandardCharsets.UTF_8);
     return MessageDigest.isEqual(maDaBam, maLuuTru);
   }

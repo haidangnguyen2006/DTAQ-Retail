@@ -38,18 +38,14 @@ public final class Main {
     log.info("Starting {} version {}", AppInfo.APP_NAME, AppInfo.version());
 
     DataSource dataSource = ConnectDB.getDataSource();
-    Runtime.getRuntime().addShutdownHook(new Thread(ConnectDB::close, "dtaq-retail-shutdown"));
 
     try {
       DbMigration.migrate(dataSource);
     } catch (RuntimeException e) {
-      Throwable cause = e.getCause();
-      String causeType = (cause == null) ? "none" : cause.getClass().getName();
-      log.error("Database migration failed; application startup aborted (exception={}, cause={})",
-          e.getClass().getName(), causeType);
-      ConnectDB.close();
-      baoLoiKhoiDong();
-      return;
+      if (!thuPhucHoiKhiMatCsdl(e, dataSource)) {
+        loiKhoiDong(e);
+        return;
+      }
     }
 
     BackupScheduler backupScheduler = null;
@@ -59,17 +55,9 @@ public final class Main {
       BackupScheduler khoiTao = new BackupScheduler(backupService, "SYSTEM");
       backupScheduler = khoiTao;
 
-      // Kiểm tra sức khỏe ngay và bật giám sát trước khi lịch sao lưu chạy bù, để AppState phản
-      // ánh đúng tình trạng dữ liệu khi bộ lập lịch quyết định có chạy hay không.
+      // Kiểm tra sức khỏe trước khi lịch sao lưu quyết định chạy bù.
       try {
-        HealthStateStore healthStore = new HealthStateStore(HealthConfig.tepTrangThai());
-        // DAO và bộ kiểm tra lấy nguồn dữ liệu qua ConnectDB ở mỗi lần dùng: nếu lần kiểm tra đầu
-        // tiên tự động phục hồi, RestoreService sẽ reset bể kết nối và các đối tượng này vẫn sống.
-        HealthIncidentDao incidentDao = new HealthIncidentDaoImpl(ConnectDB::getDataSource);
-        DataHealthChecker checker = new DataHealthChecker(ConnectDB::getDataSource, healthStore);
-        RecoveryCoordinator coordinator =
-            new RecoveryCoordinator(healthStore, incidentDao, backupService, restoreService);
-        HealthMonitor healthMonitor = new HealthMonitor(checker, coordinator);
+        HealthMonitor healthMonitor = taoGiamSat(backupService, restoreService);
         healthMonitor.kiemTraNgay();
         healthMonitor.start();
         Runtime.getRuntime()
@@ -85,11 +73,8 @@ public final class Main {
       log.error("Không khởi động được lịch sao lưu: {}", e.getMessage());
     }
 
-    // Lấy lại nguồn dữ liệu sau khối kiểm tra sức khỏe: một lần tự động phục hồi lúc khởi động đã
-    // reset bể kết nối, nên biến dataSource ban đầu có thể trỏ tới bể đã đóng.
+    // Nguồn dữ liệu dùng chung luôn chuyển truy vấn tới bể kết nối hiện tại.
     DataSource uiDataSource = ConnectDB.getDataSource();
-    // Bộ lập lịch có thể chưa khởi động được (null); khi đó trang Sao lưu vẫn hoạt động nhưng lưu
-    // cấu hình không áp dụng tức thì.
     final BackupScheduler schedulerChoUi = backupScheduler;
 
     SwingUtilities.invokeLater(() -> {
@@ -102,12 +87,45 @@ public final class Main {
     });
   }
 
+  private static boolean thuPhucHoiKhiMatCsdl(RuntimeException e, DataSource dataSource) {
+    if (!HealthConfig.autoRestoreBatTat() || !DataHealthChecker.laLoiMatCsdl(e)) {
+      return false;
+    }
+    try {
+      BackupService backup = BackupService.macDinh(dataSource);
+      try (HealthMonitor monitor = taoGiamSat(backup, RestoreService.macDinh(dataSource, backup))) {
+        monitor.kiemTraNgay();
+      }
+      DbMigration.migrate(ConnectDB.getDataSource());
+      return true;
+    } catch (RuntimeException loiPhucHoi) {
+      log.warn("Không thể tự động phục hồi cơ sở dữ liệu khi khởi động", loiPhucHoi);
+      return false;
+    }
+  }
+
+  private static HealthMonitor taoGiamSat(BackupService backup, RestoreService restore) {
+    HealthStateStore store = new HealthStateStore(HealthConfig.tepTrangThai());
+    HealthIncidentDao incidentDao = new HealthIncidentDaoImpl(ConnectDB::getDataSource);
+    DataHealthChecker checker = new DataHealthChecker(ConnectDB::getDataSource, store);
+    return new HealthMonitor(checker, new RecoveryCoordinator(store, incidentDao, backup, restore));
+  }
+
+  private static void loiKhoiDong(RuntimeException e) {
+    Throwable cause = e.getCause();
+    String causeType = (cause == null) ? "none" : cause.getClass().getName();
+    log.error("Database migration failed; application startup aborted (exception={}, cause={})",
+        e.getClass().getName(), causeType);
+    ConnectDB.close();
+    baoLoiKhoiDong();
+  }
+
   /** UC001 7.b: báo cho người dùng thay vì thoát im lặng khi không truy cập được dữ liệu. */
   private static void baoLoiKhoiDong() {
     try {
       SwingUtilities.invokeAndWait(() -> JOptionPane.showMessageDialog(null,
           "Không thể đăng nhập lúc này. Vui lòng thử lại sau.\n"
-              + "Không kết nối được cơ sở dữ liệu; kiểm tra PostgreSQL và tệp db.properties.",
+              + "Không thể kết nối dữ liệu cửa hàng. Vui lòng liên hệ người quản lý để kiểm tra.",
           AppInfo.APP_NAME, JOptionPane.ERROR_MESSAGE));
     } catch (Exception e) {
       log.warn("Không hiển thị được thông báo lỗi khởi động (exception={})", e.getClass().getName());

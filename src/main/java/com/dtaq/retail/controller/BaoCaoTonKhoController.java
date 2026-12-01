@@ -46,7 +46,7 @@ public final class BaoCaoTonKhoController {
       return KetQua.thanhCong(baoCao, "Tạo báo cáo tồn kho lâu ngày thành công");
     } catch (DataAccessException e) {
       log.error("Lỗi khi truy vấn báo cáo tồn kho lâu ngày", e);
-      return KetQua.loi("Không thể tải báo cáo tồn kho lâu ngày: " + e.getMessage());
+      return KetQua.loi("Không thể tải báo cáo tồn kho lâu ngày. Vui lòng thử lại.");
     }
   }
 
@@ -76,13 +76,14 @@ public final class BaoCaoTonKhoController {
       return KetQua.thanhCong(null, "Xuất báo cáo Excel thành công");
     } catch (ExcelExportException | IllegalArgumentException e) {
       log.error("Lỗi khi xuất báo cáo tồn kho lâu ngày ra Excel", e);
-      return KetQua.loi("Không thể xuất tệp Excel: " + e.getMessage());
+      return KetQua.loi("Không thể xuất tệp Excel. Kiểm tra tệp có đang mở hoặc quyền ghi thư mục.");
     }
   }
 
   /** Bắt buộc phiên đăng nhập hiện tại là Nhân viên quản lý (UC014). */
   private static void yeuCauQuanLy() {
     boolean laQuanLy = CurrentSession.get()
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong())
         .map(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
         .orElse(false);
     if (!laQuanLy) {

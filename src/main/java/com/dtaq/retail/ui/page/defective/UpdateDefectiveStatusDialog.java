@@ -37,7 +37,7 @@ public class UpdateDefectiveStatusDialog extends ModalDialog {
     super(
         parent,
         "Chuyển trạng thái xử lý lỗi",
-        "Hồ sơ: " + spl.maLoi() + " — Máy: " + spl.sanPham().soSerial(),
+        "Hồ sơ: " + spl.maLoi() + " | Serial: " + spl.sanPham().soSerial(),
         520);
 
     statusCombo.addItem(new StatusItem(TrangThaiXuLyLoi.CHO_XU_LY, "Chờ xử lý"));
@@ -91,6 +91,14 @@ public class UpdateDefectiveStatusDialog extends ModalDialog {
     String ghiChu = ghiChuField.getText().trim();
     if (onUpdateListener != null) {
       onUpdateListener.accept(selected.status(), ghiChu);
+    }
+  }
+
+  /** Không cho đóng hộp thoại khi thao tác lưu đang chạy nền. */
+  @Override
+  protected void requestClose() {
+    if (!busy) {
+      super.requestClose();
     }
   }
 }

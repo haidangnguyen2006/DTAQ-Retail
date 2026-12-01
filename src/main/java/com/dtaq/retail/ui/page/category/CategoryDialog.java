@@ -112,4 +112,12 @@ public class CategoryDialog extends ModalDialog {
       onSaveListener.accept(new CategoryFormData(ma, ten, moTa));
     }
   }
+
+  /** Không cho đóng hộp thoại khi thao tác lưu đang chạy nền. */
+  @Override
+  protected void requestClose() {
+    if (!busy) {
+      super.requestClose();
+    }
+  }
 }

@@ -23,6 +23,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
@@ -31,6 +32,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -158,8 +161,7 @@ public final class ReturnsPage implements Page {
 
     view.add(new PageHeader(
         "Xử lý đổi trả sản phẩm",
-        "Tiếp nhận máy khách trả lại hoặc đổi sang máy khác. Phiếu hoàn tiền từ 3.000.000 VND "
-            + "trở lên cần Quản lý phê duyệt."), "growx, wrap");
+        null), "growx, wrap");
 
     view.add(buildHoaDonCard(), "growx, wrap");
     view.add(buildMayCard(), "growx, wrap");
@@ -198,8 +200,21 @@ public final class ReturnsPage implements Page {
   }
 
   @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bindSearch(inputMap, actionMap, maHoaDonField.getTextField());
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshPendingReturns",
+        this::taiDanhSachChoHoanTat);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.COMPLETE, "completeReturn", hoanTatButton);
+  }
+
+  @Override
   public void onShow() {
     taiDanhSachChoHoanTat();
+  }
+
+  @Override
+  public void onHide() {
+    henXemTruoc.stop();
   }
 
   /**
@@ -354,6 +369,8 @@ public final class ReturnsPage implements Page {
     body.setOpaque(false);
 
     maHoaDonField.setRequired(true);
+    maHoaDonField.setShortcut("F2");
+    Shortcuts.bindClearOnEscape(maHoaDonField.getTextField(), () -> maHoaDonField.setError(null));
     JPanel dongTraCuu = new JPanel(new MigLayout("fillx, insets 0, gapx 10", "[grow][]", "[bottom]"));
     dongTraCuu.setOpaque(false);
     dongTraCuu.add(maHoaDonField, "growx");
@@ -436,6 +453,7 @@ public final class ReturnsPage implements Page {
     loiTinh.setVisible(false);
     tien.add(loiTinh, "growx, wrap");
 
+    hoanTatButton.setShortcutKey("F8");
     hoanTatButton.setEnabled(false);
     hoanTatButton.addActionListener(e -> xacNhanHoanTat());
     JPanel dongNut = new JPanel(new MigLayout("fillx, insets 0", "[grow][]", "[]"));
@@ -636,10 +654,13 @@ public final class ReturnsPage implements Page {
           if (!ketQua.hopLe()) {
             return;
           }
+          // Lấy hình thức từ yêu cầu đã chốt, không đọc lại form có thể đã đổi trong lúc tính.
+          boolean doiMay = yeuCau.soSerialMayThayThe() != null
+              && !yeuCau.soSerialMayThayThe().isBlank();
           ConfirmDialog.confirm(
               view,
-              tieuDeXacNhan(hinhThuc.getSelectedIndex() == 1, ketQua),
-              noiDungXacNhan(hinhThuc.getSelectedIndex() == 1, ketQua),
+              tieuDeXacNhan(doiMay, ketQua),
+              noiDungXacNhan(doiMay, ketQua),
               "Xác nhận",
               () -> guiPhieu(yeuCau));
         } catch (InterruptedException e) {
@@ -726,8 +747,7 @@ public final class ReturnsPage implements Page {
             Toast.error(view, LOI_QUYEN);
           } else if (e.getCause() instanceof RuntimeException runtime) {
             LOG.error("Không thể ghi phiếu đổi/trả", runtime);
-            Toast.error(view, runtime.getMessage() == null || runtime.getMessage().isBlank()
-                ? LOI_GHI_PHIEU : runtime.getMessage());
+            Toast.error(view, thongBaoLoi(runtime, LOI_GHI_PHIEU));
           } else {
             LOG.error("Không thể ghi phiếu đổi/trả", e.getCause());
             Toast.error(view, LOI_GHI_PHIEU);
@@ -745,10 +765,12 @@ public final class ReturnsPage implements Page {
       return;
     }
     PhieuDuyet phieu = phieuCache.get(modelRow);
+    String thaoTac = phieu.loai() == PhieuDuyet.LoaiPhieu.PHIEU_DOI
+        ? "đổi máy cho khách" : "hoàn tiền cho khách";
     ConfirmDialog.confirm(
         view,
         "Xác nhận hoàn tất phiếu",
-        "Xác nhận đã hoàn tiền cho khách và hoàn tất phiếu " + phieu.maPhieu() + "?",
+        "Xác nhận đã " + thaoTac + " và hoàn tất phiếu " + phieu.maPhieu() + "?",
         "Xác nhận",
         () -> guiHoanTat(phieu));
   }
@@ -781,8 +803,7 @@ public final class ReturnsPage implements Page {
             Toast.error(view, LOI_QUYEN);
           } else if (e.getCause() instanceof RuntimeException runtime) {
             LOG.error("Không thể hoàn tất phiếu {}", phieu.maPhieu(), runtime);
-            Toast.error(view, runtime.getMessage() == null || runtime.getMessage().isBlank()
-                ? LOI_HOAN_TAT : runtime.getMessage());
+            Toast.error(view, thongBaoLoi(runtime, LOI_HOAN_TAT));
           } else {
             LOG.error("Không thể hoàn tất phiếu {}", phieu.maPhieu(), e.getCause());
             Toast.error(view, LOI_HOAN_TAT);
@@ -824,6 +845,7 @@ public final class ReturnsPage implements Page {
   }
 
   private void xoaForm() {
+    henXemTruoc.stop();
     lanTraCuu++;
     lanXemTruoc++;
     hoaDonHienTai = null;
@@ -995,6 +1017,18 @@ public final class ReturnsPage implements Page {
       case DA_TRA_NHA_CUNG_CAP -> "Đã trả nhà cung cấp";
       case DA_THANH_LY -> "Đã thanh lý";
     };
+  }
+
+  /** Chỉ hiện thông điệp nghiệp vụ (IllegalState/IllegalArgument); lỗi kỹ thuật dùng câu mặc định. */
+  static String thongBaoLoi(RuntimeException loi, String macDinh) {
+    if (loi instanceof IllegalStateException || loi instanceof IllegalArgumentException) {
+      String msg = loi.getMessage();
+      return msg == null || msg.isBlank() ? macDinh : msg;
+    }
+    if (loi instanceof com.dtaq.retail.exception.DataAccessException dae) {
+      return com.dtaq.retail.exception.DataAccessException.thongBao(dae, macDinh);
+    }
+    return macDinh;
   }
 
   private static String anToan(String value) {

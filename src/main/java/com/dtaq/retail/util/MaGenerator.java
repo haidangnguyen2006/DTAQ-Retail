@@ -75,7 +75,7 @@ public final class MaGenerator {
     String bangDaTrich = '"' + bang + '"';
     String sql = "SELECT COALESCE(MAX(CAST(SUBSTRING("
         + cotDaTrich
-        + " FROM ?) AS INTEGER)), 0) FROM "
+        + " FROM ?) AS BIGINT)), 0) FROM "
         + bangDaTrich
         + " WHERE "
         + cotDaTrich
@@ -97,11 +97,33 @@ public final class MaGenerator {
       try (ResultSet resultSet = statement.executeQuery()) {
         resultSet.next();
         long max = resultSet.getLong(1);
-        long tiepTheo = max + 1;
+        long maxDaXoa = docMocDaXoa(ketNoi, bang, tienTo, nam);
+        long tiepTheo = Math.max(max, maxDaXoa) + 1;
         return String.format("%s%0" + SO_CHU_SO + "d", goc, tiepTheo);
       }
     } catch (SQLException e) {
       throw new DataAccessException("Không thể sinh mã cho bảng " + bang, e);
+    }
+  }
+
+  /** Đọc mốc số thứ tự lớn nhất đã từng bị xóa trong bảng {@code "BoDemMa"} (RB02). */
+  private static long docMocDaXoa(Connection ketNoi, String bang, String tienTo, int nam)
+      throws SQLException {
+    // Kiểm tra sự tồn tại bằng to_regclass trước để không làm hỏng giao dịch trên CSDL chưa chạy V18.
+    try (PreparedStatement kiemTra = ketNoi.prepareStatement("SELECT to_regclass('\"BoDemMa\"')");
+        ResultSet rs = kiemTra.executeQuery()) {
+      if (!rs.next() || rs.getString(1) == null) {
+        return 0L;
+      }
+    }
+    String sql = "SELECT \"soCuoi\" FROM \"BoDemMa\" WHERE \"bang\" = ? AND \"tienTo\" = ? AND \"nam\" = ?";
+    try (PreparedStatement statement = ketNoi.prepareStatement(sql)) {
+      statement.setString(1, bang);
+      statement.setString(2, tienTo);
+      statement.setInt(3, nam);
+      try (ResultSet rs = statement.executeQuery()) {
+        return rs.next() ? rs.getLong(1) : 0L;
+      }
     }
   }
 }

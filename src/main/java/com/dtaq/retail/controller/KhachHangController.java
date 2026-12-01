@@ -66,10 +66,13 @@ public final class KhachHangController {
     }
     if (tuKhoa == null || tuKhoa.isBlank()) {
       // Duyệt không từ khóa: chỉ đọc đúng một trang tại CSDL.
-      com.dtaq.retail.dao.Trang<KhachHang> motTrang =
-          khachHangDao.findTrang((Math.max(1, trang) - 1) * kichThuoc, kichThuoc);
-      if (!motTrang.dong().isEmpty() || trang <= 1) {
-        return new TrangKhachHang(motTrang.dong(), motTrang.tongSo(), Math.max(1, trang));
+      long boQua = (long) (Math.max(1, trang) - 1) * kichThuoc;
+      if (boQua <= Integer.MAX_VALUE) {
+        com.dtaq.retail.dao.Trang<KhachHang> motTrang =
+            khachHangDao.findTrang((int) boQua, kichThuoc);
+        if (!motTrang.dong().isEmpty() || trang <= 1) {
+          return new TrangKhachHang(motTrang.dong(), motTrang.tongSo(), Math.max(1, trang));
+        }
       }
       // Trang yêu cầu vượt trang cuối: đọc tổng số rồi trả về trang cuối như trước.
       int tongSo = khachHangDao.findTrang(0, 1).tongSo();
@@ -100,6 +103,12 @@ public final class KhachHangController {
   public Optional<KhachHang> timTheoSdt(String soDienThoai) {
     yeuCauNhanVienBanHang();
     return khachHangDao.findBySdt(chuanHoaSdt(soDienThoai));
+  }
+
+  /** Đọc lại thông tin hồ sơ khi thanh toán một hóa đơn tạm. */
+  public Optional<KhachHang> timTheoMa(String maKH) {
+    yeuCauNhanVienBanHang();
+    return khachHangDao.findById(maKH);
   }
 
   /**
@@ -147,6 +156,10 @@ public final class KhachHangController {
   public KetQuaLuuKhach capNhatKhach(
       String maKH, String hoTen, String soDienThoai, String diaChi) {
     yeuCauNhanVienBanHang();
+    if (maKH == null || maKH.isBlank()) {
+      return KetQuaLuuKhach.loi(null, "Mã khách hàng không hợp lệ");
+    }
+    String maChuan = maKH.trim();
     Optional<KetQuaLuuKhach> loi = kiemTraDuLieu(hoTen, soDienThoai, diaChi);
     if (loi.isPresent()) {
       return loi.get();
@@ -155,15 +168,21 @@ public final class KhachHangController {
 
     try {
       Optional<KhachHang> cungSdt = khachHangDao.findBySdt(sdt);
-      if (cungSdt.isPresent() && !cungSdt.get().maKH().equals(maKH)) {
+      if (cungSdt.isPresent() && !cungSdt.get().maKH().equals(maChuan)) {
         return KetQuaLuuKhach.loi(
             TRUONG_SDT, "Số điện thoại đã thuộc hồ sơ " + cungSdt.get().maKH());
       }
       KhachHang khachHang =
-          new KhachHang(maKH, KiemTraHoSo.chuanHoaHoTen(hoTen), sdt, chuanHoaDiaChi(diaChi));
+          new KhachHang(maChuan, KiemTraHoSo.chuanHoaHoTen(hoTen), sdt, chuanHoaDiaChi(diaChi));
       khachHangDao.update(khachHang);
       return KetQuaLuuKhach.thanhCong(khachHang);
     } catch (DataAccessException e) {
+      if (laLoiTrungKhoaDuyNhat(e)) {
+        Optional<KhachHang> trung = timTrungAnToan(sdt);
+        String thongBao = trung.map(kh -> "Số điện thoại đã thuộc hồ sơ " + kh.maKH())
+            .orElse("Số điện thoại đã tồn tại ở một hồ sơ khách hàng khác");
+        return KetQuaLuuKhach.loi(TRUONG_SDT, thongBao);
+      }
       log.warn("Không thể cập nhật khách hàng (exception={})", e.getClass().getName());
       return KetQuaLuuKhach.loi(null, LOI_LUU);
     }
@@ -193,12 +212,12 @@ public final class KhachHangController {
       throws SQLException {
     ketNoi.setAutoCommit(false);
     try {
-      // Bảng không có UNIQUE trên số điện thoại: khóa theo số rồi kiểm lại để hai quầy cùng thêm
-      // một khách không tạo ra hai hồ sơ.
+      // Khóa theo số rồi kiểm lại trên chính kết nối giao dịch để tránh hai quầy cùng thêm
+      // một khách và tránh mượn kết nối thứ hai từ bể HikariCP.
       khoaSdt(ketNoi, sdt);
-      Optional<KhachHang> trung = khachHangDao.findBySdt(sdt);
+      Optional<KhachHang> trung = khachHangDao.findBySdt(ketNoi, sdt);
       if (trung.isPresent()) {
-        ketNoi.rollback();
+        quayLuiAnToan(ketNoi, null);
         return KetQuaLuuKhach.trung(trung.get());
       }
       String maKH = MaGenerator.next(ketNoi, "KhachHang", "maKH", TIEN_TO_MA);
@@ -207,12 +226,56 @@ public final class KhachHangController {
       khachHangDao.insert(ketNoi, khachHang);
       ketNoi.commit();
       return KetQuaLuuKhach.thanhCong(khachHang);
+    } catch (DataAccessException e) {
+      quayLuiAnToan(ketNoi, e);
+      if (laLoiTrungKhoaDuyNhat(e)) {
+        try {
+          Optional<KhachHang> trung = khachHangDao.findBySdt(ketNoi, sdt);
+          if (trung.isPresent()) {
+            return KetQuaLuuKhach.trung(trung.get());
+          }
+        } catch (DataAccessException loiTraLai) {
+          e.addSuppressed(loiTraLai);
+        }
+      }
+      throw e;
     } catch (SQLException | RuntimeException e) {
-      ketNoi.rollback();
+      quayLuiAnToan(ketNoi, e);
       throw e;
     } finally {
-      ketNoi.setAutoCommit(true);
+      try {
+        ketNoi.setAutoCommit(true);
+      } catch (SQLException ignored) {
+        // Kết nối sắp được trả về bể; không ghi đè ngoại lệ gốc.
+      }
     }
+  }
+
+  private static void quayLuiAnToan(Connection ketNoi, Throwable loiGoc) {
+    try {
+      ketNoi.rollback();
+    } catch (SQLException loiQuayLui) {
+      if (loiGoc != null) {
+        loiGoc.addSuppressed(loiQuayLui);
+      }
+    }
+  }
+
+  private Optional<KhachHang> timTrungAnToan(String sdt) {
+    try {
+      return khachHangDao.findBySdt(sdt);
+    } catch (DataAccessException ignored) {
+      return Optional.empty();
+    }
+  }
+
+  private static boolean laLoiTrungKhoaDuyNhat(Throwable e) {
+    for (Throwable hienTai = e; hienTai != null; hienTai = hienTai.getCause()) {
+      if (hienTai instanceof SQLException sqlEx && "23505".equals(sqlEx.getSQLState())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static Optional<KetQuaLuuKhach> kiemTraDuLieu(
@@ -241,7 +304,8 @@ public final class KhachHangController {
 
   private static void yeuCauNhanVienBanHang() {
     boolean duocPhep = CurrentSession.get()
-        .filter(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_BAN_HANG)
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong()
+            && nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_BAN_HANG)
         .isPresent();
     if (!duocPhep) {
       throw new SecurityException(LOI_QUYEN);

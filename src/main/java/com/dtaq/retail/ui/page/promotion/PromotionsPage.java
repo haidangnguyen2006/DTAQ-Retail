@@ -8,7 +8,9 @@ import com.dtaq.retail.entity.DongSanPham;
 import com.dtaq.retail.entity.KhuyenMai;
 import com.dtaq.retail.entity.LoaiQuyen;
 import com.dtaq.retail.session.CurrentSession;
+import com.dtaq.retail.exception.ExcelExportException;
 import com.dtaq.retail.service.KhuyenMaiExcel;
+import com.dtaq.retail.ui.component.ExcelFileChoosers;
 import com.dtaq.retail.ui.component.Pagination;
 import com.dtaq.retail.ui.component.PagedLoader;
 import com.dtaq.retail.ui.component.Card;
@@ -22,14 +24,13 @@ import com.dtaq.retail.ui.component.StatusPill;
 import com.dtaq.retail.ui.component.Toast;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import com.dtaq.retail.util.ExcelImporter;
 import com.dtaq.retail.util.ExcelImporter.ImportResult;
 import com.dtaq.retail.util.ExcelTemplate;
 import java.awt.Component;
 import java.awt.Frame;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.io.File;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -37,8 +38,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Locale;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
-import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.InputMap;
@@ -48,10 +49,8 @@ import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JOptionPane;
-import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
 import javax.swing.SwingUtilities;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 import net.miginfocom.swing.MigLayout;
 
@@ -73,7 +72,7 @@ public final class PromotionsPage implements Page {
   private final StatusPill countPill = StatusPill.neutral("0 chương trình");
   private final DefaultTableModel tableModel = DataTable.readOnlyModel(new String[] {
       "Mã khuyến mãi", "Tên chương trình", "Số dòng áp dụng", "% Giảm",
-      "Ngày bắt đầu", "Ngày kết thúc", "Trạng thái hiệu lực"}, 6);
+      "Ngày bắt đầu", "Ngày kết thúc", "Trạng thái hiệu lực"});
   private final DataTable dataTable = new DataTable(tableModel, 48);
   private final StatefulView tableState;
   private final List<KhuyenMai> promotions = new ArrayList<>();
@@ -98,7 +97,7 @@ public final class PromotionsPage implements Page {
         "fill, insets " + DtaqSpacing.PAGE_PADDING + ", gapy 16", "[grow]", "[][grow]"));
 
     PageHeader header = new PageHeader(
-        "Quản lý khuyến mãi", "Tạo chương trình ưu đãi theo dòng sản phẩm và thời gian áp dụng.");
+        "Quản lý khuyến mãi", null);
     addButton.setShortcutKey("F4");
     addButton.addActionListener(e -> openAddDialog());
     refreshButton.setShortcutKey("F5");
@@ -108,6 +107,8 @@ public final class PromotionsPage implements Page {
         "mau_nhap_khuyen_mai.xlsx", file -> ExcelTemplate.xuat(file, KhuyenMaiExcel.MAU, List.of())));
     importButton.addActionListener(e -> chonTepNhap());
     header.setTrailing(refreshButton, templateButton, importButton, addButton);
+    templateButton.setVisible(laQuanLy);
+    importButton.setVisible(laQuanLy);
     addButton.setVisible(laQuanLy);
     addButton.setEnabled(laQuanLy);
     toggleButton.setVisible(laQuanLy);
@@ -139,7 +140,10 @@ public final class PromotionsPage implements Page {
     JPanel row = new JPanel(new MigLayout(
         "fillx, insets 0, hidemode 3", "[grow 2,fill]16[grow 1,fill]12[]12[]16[]", "[bottom]"));
     row.setOpaque(false);
-    row.add(new com.dtaq.retail.ui.component.FormField("Dòng sản phẩm", lineFilter), "wmin 0");
+    com.dtaq.retail.ui.component.FormField lineField =
+        new com.dtaq.retail.ui.component.FormField("Dòng sản phẩm", lineFilter);
+    lineField.setShortcut("F2");
+    row.add(lineField, "wmin 0");
     row.add(new com.dtaq.retail.ui.component.FormField("Trạng thái", statusFilter), "wmin 0");
     searchButton.addActionListener(e -> {
       daTimKiem = true;
@@ -179,14 +183,9 @@ public final class PromotionsPage implements Page {
 
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0), "themKhuyenMai");
-    actionMap.put("themKhuyenMai", new AbstractAction() {
-      @Override public void actionPerformed(ActionEvent e) { openAddDialog(); }
-    });
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0), "taiLaiKhuyenMai");
-    actionMap.put("taiLaiKhuyenMai", new AbstractAction() {
-      @Override public void actionPerformed(ActionEvent e) { loadData(); }
-    });
+    Shortcuts.bindFocus(inputMap, actionMap, lineFilter);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "themKhuyenMai", addButton);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.REFRESH, "taiLaiKhuyenMai", refreshButton);
   }
 
   /** Tải danh sách khuyến mãi và dòng sản phẩm ngoài EDT. */
@@ -361,7 +360,7 @@ public final class PromotionsPage implements Page {
   }
 
   private void chonTepNhap() {
-    JFileChooser chooser = chonTepExcel();
+    JFileChooser chooser = ExcelFileChoosers.taoHopThoaiNhap("Chọn tệp Excel nhập khuyến mãi");
     if (chooser.showOpenDialog(view) != JFileChooser.APPROVE_OPTION) return;
     File tep = chooser.getSelectedFile();
     importButton.setEnabled(false);
@@ -393,8 +392,7 @@ public final class PromotionsPage implements Page {
   }
 
   private void xuatTep(Component parent, String tenMacDinh, Consumer<File> ghiTep) {
-    JFileChooser chooser = chonTepExcel();
-    chooser.setSelectedFile(new File(tenMacDinh));
+    JFileChooser chooser = ExcelFileChoosers.taoHopThoaiXuat("Lưu tệp Excel", tenMacDinh);
     if (chooser.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return;
     File daChon = chooser.getSelectedFile();
     File dich = daChon.getName().toLowerCase(Locale.ROOT).endsWith(".xlsx")
@@ -408,13 +406,6 @@ public final class PromotionsPage implements Page {
     }, ten -> Toast.show(view, "Đã xuất " + ten, Toast.Kind.SUCCESS), () -> {});
   }
 
-  private static JFileChooser chonTepExcel() {
-    JFileChooser chooser = new JFileChooser();
-    chooser.setFileFilter(new FileNameExtensionFilter("Excel (*.xlsx)", "xlsx"));
-    chooser.setAcceptAllFileFilterUsed(false);
-    return chooser;
-  }
-
   private <T> void chayExcel(Callable<T> thaoTac, Consumer<T> khiXong, Runnable khoiPhuc) {
     new SwingWorker<T, Void>() {
       @Override protected T doInBackground() throws Exception {
@@ -424,8 +415,14 @@ public final class PromotionsPage implements Page {
         khoiPhuc.run();
         try {
           khiXong.accept(get());
-        } catch (Exception e) {
-          Toast.show(view, "Không thể xử lý tệp Excel", Toast.Kind.ERROR);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          Toast.show(view, "Đã gián đoạn thao tác Excel", Toast.Kind.ERROR);
+        } catch (ExecutionException e) {
+          Throwable loi = e.getCause();
+          String thongBao = loi instanceof SecurityException || loi instanceof ExcelExportException
+              ? loi.getMessage() : "Không thể xử lý tệp Excel";
+          Toast.show(view, thongBao, Toast.Kind.ERROR);
         }
       }
     }.execute();

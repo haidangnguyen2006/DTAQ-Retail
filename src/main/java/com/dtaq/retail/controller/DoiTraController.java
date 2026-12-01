@@ -793,6 +793,7 @@ public final class DoiTraController {
 
   private static void yeuCauBanHang() {
     boolean laBanHang = CurrentSession.get()
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong())
         .map(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_BAN_HANG)
         .orElse(false);
     if (!laBanHang) {

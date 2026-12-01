@@ -266,10 +266,18 @@ public final class NhanVienController {
       ketNoi.commit();
       return nhanVien;
     } catch (SQLException | RuntimeException e) {
-      ketNoi.rollback();
+      try {
+        ketNoi.rollback();
+      } catch (SQLException rollbackEx) {
+        e.addSuppressed(rollbackEx);
+      }
       throw e;
     } finally {
-      ketNoi.setAutoCommit(true);
+      try {
+        ketNoi.setAutoCommit(true);
+      } catch (SQLException ignored) {
+        // Kết nối đóng ngay sau đây.
+      }
     }
   }
 
@@ -344,7 +352,8 @@ public final class NhanVienController {
 
   private static NhanVien yeuCauQuanLy() {
     return CurrentSession.get()
-        .filter(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong()
+            && nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
         .orElseThrow(() -> new SecurityException(LOI_QUYEN));
   }
 

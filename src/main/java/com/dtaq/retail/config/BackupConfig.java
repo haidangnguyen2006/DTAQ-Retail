@@ -265,13 +265,13 @@ public final class BackupConfig {
 
   private static String resolve(String key) {
     String value = System.getProperty(key);
-    if (value == null) {
+    if (value == null || value.isBlank()) {
       value = System.getenv(key);
     }
-    if (value == null && laKhoaGiaoDien(key)) {
+    if ((value == null || value.isBlank()) && laKhoaGiaoDien(key)) {
       value = backupProperties().getProperty(key);
     }
-    if (value == null) {
+    if (value == null || value.isBlank()) {
       value = fileProperties().getProperty(key);
     }
     return value;
@@ -327,7 +327,7 @@ public final class BackupConfig {
     try (Reader reader = new InputStreamReader(Files.newInputStream(path), StandardCharsets.UTF_8)) {
       properties.load(reader);
       log.info("Đã nạp cấu hình sao lưu từ {}", path.toAbsolutePath());
-    } catch (IOException e) {
+    } catch (IOException | IllegalArgumentException e) {
       log.warn("Không nạp được cấu hình sao lưu từ {}: {}",
           path.toAbsolutePath(), e.getMessage());
     }

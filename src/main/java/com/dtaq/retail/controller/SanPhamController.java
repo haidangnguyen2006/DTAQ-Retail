@@ -15,11 +15,14 @@ import java.io.File;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -111,14 +114,13 @@ public final class SanPhamController {
             0,
             0);
         sanPhamDao.insert(ketNoi, sanPham);
-        capNhatSoLuongTon(ketNoi, maDongChuanHoa);
         ketNoi.commit();
         return KetQua.thanhCong(sanPham, "Thêm máy mới thành công");
       } catch (Exception e) {
-        ketNoi.rollback();
+        quayLuiAnToan(ketNoi, e);
         throw e;
       } finally {
-        ketNoi.setAutoCommit(oldAutoCommit);
+        khoiPhucAutoCommit(ketNoi, oldAutoCommit);
       }
     } catch (SQLException | DataAccessException e) {
       log.error("Lỗi khi lưu máy mới: {}", serialChuanHoa, e);
@@ -197,18 +199,35 @@ public final class SanPhamController {
       boolean oldAutoCommit = ketNoi.getAutoCommit();
       ketNoi.setAutoCommit(false);
       try {
-        sanPhamDao.update(ketNoi, sanPhamCapNhat);
-        capNhatSoLuongTon(ketNoi, maDongCu);
-        if (!maDongCu.equals(maDongChuanHoa)) {
-          capNhatSoLuongTon(ketNoi, maDongChuanHoa);
+        // Khóa dòng máy trong giao dịch để tránh sửa đè máy vừa bị bán hoặc đổi trạng thái ở quầy khác.
+        try (PreparedStatement khoa = ketNoi.prepareStatement(
+            "SELECT \"trangThai\", \"maDongSP\" FROM \"SanPham\" WHERE \"soSerial\" = ? FOR UPDATE")) {
+          khoa.setString(1, serialChuanHoa);
+          try (ResultSet rs = khoa.executeQuery()) {
+            if (!rs.next()) {
+              throw new DataAccessException("Không tìm thấy sản phẩm để cập nhật");
+            }
+            TrangThaiSanPham trangThaiThucTe = TrangThaiSanPham.valueOf(rs.getString(1));
+            String maDongThucTe = rs.getString(2);
+            if (trangThai != trangThaiThucTe) {
+              throw new DataAccessException(
+                  "Trạng thái máy vừa thay đổi. Vui lòng tải lại danh sách trước khi cập nhật");
+            }
+            if (!maDongThucTe.equals(maDongChuanHoa)
+                && trangThaiThucTe != TrangThaiSanPham.SAN_SANG_BAN) {
+              throw new DataAccessException(
+                  "Chỉ đổi được dòng sản phẩm của máy đang sẵn sàng bán");
+            }
+          }
         }
+        sanPhamDao.update(ketNoi, sanPhamCapNhat);
         ketNoi.commit();
         return KetQua.thanhCong(sanPhamCapNhat, "Cập nhật thông tin máy thành công");
       } catch (Exception e) {
-        ketNoi.rollback();
+        quayLuiAnToan(ketNoi, e);
         throw e;
       } finally {
-        ketNoi.setAutoCommit(oldAutoCommit);
+        khoiPhucAutoCommit(ketNoi, oldAutoCommit);
       }
     } catch (SQLException | DataAccessException e) {
       log.error("Lỗi khi cập nhật máy: {}", serialChuanHoa, e);
@@ -239,75 +258,107 @@ public final class SanPhamController {
     if (!ketQuaDoc.hopLe()) {
       String thongBao = ketQuaDoc.loi().stream()
           .limit(3)
-          .map(loi -> loi.thongBao())
+          .map(loi -> {
+            if (loi.soDongExcel() == 0 && loi.cot().isBlank()) {
+              return loi.thongBao();
+            }
+            String viTri = loi.soDongExcel() == 0 ? "Tiêu đề" : "Dòng " + (loi.soDongExcel() + 1);
+            return viTri + " (" + loi.cot() + "): " + loi.thongBao();
+          })
           .reduce((a, b) -> a + "; " + b)
           .orElse("Tệp Excel không hợp lệ");
       return KetQua.loi(thongBao);
     }
 
+    if (ketQuaDoc.dong().isEmpty()) {
+      return KetQua.loi("Tệp Excel không có dòng dữ liệu nào để nhập");
+    }
+
+    // Nạp trước danh mục tham chiếu ngoài giao dịch ghi để không mượn kết nối thứ hai từ bể HikariCP.
+    LocalDate homNay = LocalDate.now();
     Set<String> serialDaXem = new LinkedHashSet<>();
-    List<String> maDongCapNhat = new ArrayList<>();
+    Map<String, NhaCungCap> nccCache = new HashMap<>();
+    Map<String, DongSanPham> dongCache = new HashMap<>();
+    List<SanPham> danhSachCanLuu = new ArrayList<>(ketQuaDoc.dong().size());
+    try {
+      for (ExcelImporter.ImportRow dong : ketQuaDoc.dong()) {
+        String serial = String.valueOf(dong.giaTri().get("Số serial")).trim();
+        if (serial.isEmpty()) {
+          return KetQua.loi("Số serial không được để trống");
+        }
+        if (!serialDaXem.add(serial)) {
+          return KetQua.loi("Dòng excel trùng số serial: " + serial);
+        }
+
+        String maNcc = String.valueOf(dong.giaTri().get("Mã nhà cung cấp")).trim();
+        String maDong = String.valueOf(dong.giaTri().get("Mã dòng sản phẩm")).trim();
+        BigDecimal giaNhap = (BigDecimal) dong.giaTri().get("Giá nhập");
+        if (giaNhap == null || giaNhap.compareTo(BigDecimal.ZERO) < 0) {
+          return KetQua.loi("Giá nhập không hợp lệ: " + serial);
+        }
+        if (giaNhap.stripTrailingZeros().scale() > 0) {
+          return KetQua.loi("Giá nhập phải là số nguyên (VND): " + serial);
+        }
+        LocalDate ngayNhap = (LocalDate) dong.giaTri().get("Ngày nhập kho ban đầu");
+        if (ngayNhap == null || ngayNhap.isAfter(homNay)) {
+          return KetQua.loi("Ngày nhập kho ban đầu không được ở tương lai: " + serial);
+        }
+        Object rawTrangThai = dong.giaTri().get("Trạng thái");
+        TrangThaiSanPham trangThai =
+            (rawTrangThai == null || rawTrangThai.toString().isBlank())
+                ? TrangThaiSanPham.SAN_SANG_BAN
+                : TrangThaiSanPham.valueOf(rawTrangThai.toString().trim());
+
+        NhaCungCap nhaCungCap = nccCache.computeIfAbsent(maNcc, k -> nhaCungCapDao.findById(k).orElse(null));
+        if (nhaCungCap == null) {
+          return KetQua.loi("Mã nhà cung cấp không tồn tại: " + maNcc);
+        }
+        DongSanPham dongSanPham = dongCache.computeIfAbsent(maDong, k -> dongSanPhamDao.findById(k).orElse(null));
+        if (dongSanPham == null) {
+          return KetQua.loi("Mã dòng sản phẩm không tồn tại: " + maDong);
+        }
+        if (!dongSanPham.trangThaiKinhDoanh()) {
+          return KetQua.loi("Dòng sản phẩm đang ngừng kinh doanh: " + maDong);
+        }
+        danhSachCanLuu.add(new SanPham(
+            serial,
+            nhaCungCap,
+            dongSanPham,
+            giaNhap,
+            ngayNhap,
+            trangThai,
+            0,
+            0));
+      }
+    } catch (Exception e) {
+      log.error("Lỗi khi kiểm tra danh sách sản phẩm từ Excel", e);
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể nhập danh sách sản phẩm"));
+    }
+
     try (Connection ketNoi = dataSource.getConnection()) {
       boolean oldAutoCommit = ketNoi.getAutoCommit();
       ketNoi.setAutoCommit(false);
       try {
-        for (ExcelImporter.ImportRow dong : ketQuaDoc.dong()) {
-          String serial = String.valueOf(dong.giaTri().get("Số serial")).trim();
-          if (!serialDaXem.add(serial)) {
-            throw new DataAccessException("Dòng excel trùng số serial: " + serial);
+        try (PreparedStatement kiemTraSerial = ketNoi.prepareStatement(
+            "SELECT 1 FROM \"SanPham\" WHERE \"soSerial\" = ?")) {
+          for (SanPham sanPham : danhSachCanLuu) {
+            kiemTraSerial.setString(1, sanPham.soSerial());
+            try (ResultSet rs = kiemTraSerial.executeQuery()) {
+              if (rs.next()) {
+                throw new DataAccessException("Số serial đã tồn tại: " + sanPham.soSerial());
+              }
+            }
+            sanPhamDao.insert(ketNoi, sanPham);
           }
-
-          String maNcc = String.valueOf(dong.giaTri().get("Mã nhà cung cấp")).trim();
-          String maDong = String.valueOf(dong.giaTri().get("Mã dòng sản phẩm")).trim();
-          BigDecimal giaNhap = (BigDecimal) dong.giaTri().get("Giá nhập");
-          if (giaNhap != null && giaNhap.stripTrailingZeros().scale() > 0) {
-            throw new DataAccessException("Giá nhập phải là số nguyên (VND): " + serial);
-          }
-          LocalDate ngayNhap = (LocalDate) dong.giaTri().get("Ngày nhập kho ban đầu");
-          String trangThaiText = String.valueOf(dong.giaTri().getOrDefault("Trạng thái", TrangThaiSanPham.SAN_SANG_BAN.name()));
-          TrangThaiSanPham trangThai = trangThaiText == null || trangThaiText.isBlank()
-              ? TrangThaiSanPham.SAN_SANG_BAN
-              : TrangThaiSanPham.valueOf(trangThaiText.trim());
-
-          Optional<NhaCungCap> nhaCungCap = nhaCungCapDao.findById(maNcc);
-          if (nhaCungCap.isEmpty()) {
-            throw new DataAccessException("Mã nhà cung cấp không tồn tại: " + maNcc);
-          }
-          Optional<DongSanPham> dongSanPham = dongSanPhamDao.findById(maDong);
-          if (dongSanPham.isEmpty()) {
-            throw new DataAccessException("Mã dòng sản phẩm không tồn tại: " + maDong);
-          }
-          if (!dongSanPham.get().trangThaiKinhDoanh()) {
-            throw new DataAccessException("Dòng sản phẩm đang ngừng kinh doanh: " + maDong);
-          }
-          if (sanPhamDao.findById(serial).isPresent()) {
-            throw new DataAccessException("Số serial đã tồn tại: " + serial);
-          }
-          SanPham sanPham = new SanPham(
-              serial,
-              nhaCungCap.get(),
-              dongSanPham.get(),
-              giaNhap,
-              ngayNhap,
-              trangThai,
-              0,
-              0);
-          sanPhamDao.insert(ketNoi, sanPham);
-          if (!maDongCapNhat.contains(maDong)) {
-            maDongCapNhat.add(maDong);
-          }
-        }
-        for (String maDong : maDongCapNhat) {
-          capNhatSoLuongTon(ketNoi, maDong);
         }
         ketNoi.commit();
-        return KetQua.thanhCong(new NhapKetQua(ketQuaDoc.dong().size()),
-            "Nhập " + ketQuaDoc.dong().size() + " dòng sản phẩm thành công");
+        return KetQua.thanhCong(new NhapKetQua(danhSachCanLuu.size()),
+            "Nhập " + danhSachCanLuu.size() + " sản phẩm thành công");
       } catch (Exception e) {
-        ketNoi.rollback();
+        quayLuiAnToan(ketNoi, e);
         throw e;
       } finally {
-        ketNoi.setAutoCommit(oldAutoCommit);
+        khoiPhucAutoCommit(ketNoi, oldAutoCommit);
       }
     } catch (Exception e) {
       log.error("Lỗi khi nhập danh sách sản phẩm từ Excel", e);
@@ -315,15 +366,19 @@ public final class SanPhamController {
     }
   }
 
-  private void capNhatSoLuongTon(Connection ketNoi, String maDongSP) throws SQLException {
-    try (PreparedStatement ps = ketNoi.prepareStatement(
-        "UPDATE \"DongSanPham\" d SET \"soLuongTon\" = ("
-            + "SELECT count(*) FROM \"SanPham\" s"
-            + " WHERE s.\"maDongSP\" = d.\"maDongSP\""
-            + " AND s.\"trangThai\" = 'SAN_SANG_BAN')"
-            + " WHERE d.\"maDongSP\" = ?")) {
-      ps.setString(1, maDongSP);
-      ps.executeUpdate();
+  private static void quayLuiAnToan(Connection ketNoi, Throwable loiGoc) {
+    try {
+      ketNoi.rollback();
+    } catch (SQLException loiQuayLui) {
+      loiGoc.addSuppressed(loiQuayLui);
+    }
+  }
+
+  private static void khoiPhucAutoCommit(Connection ketNoi, boolean oldAutoCommit) {
+    try {
+      ketNoi.setAutoCommit(oldAutoCommit);
+    } catch (SQLException ignored) {
+      // Kết nối sắp đóng; không che ngoại lệ gốc.
     }
   }
 

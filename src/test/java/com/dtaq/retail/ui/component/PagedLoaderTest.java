@@ -80,6 +80,20 @@ class PagedLoaderTest {
   }
 
   @Test
+  void trangTrongTuSqlVanLuiVeTrangCuoiConDuLieu() {
+    List<Integer> nguon = new ArrayList<>(DU_LIEU);
+    loader.datNguon((boQua, gioiHan) -> boQua >= nguon.size()
+        ? new Trang<>(List.of(), 0) : Trang.cat(nguon, boQua, gioiHan));
+    loader.chuyenTrang(3);
+    nguon.subList(40, 45).clear();
+
+    loader.lamMoi();
+
+    assertEquals(2, pagination.getCurrentPage());
+    assertEquals(IntStream.rangeClosed(21, 40).boxed().toList(), dangVe);
+  }
+
+  @Test
   @DisplayName("Danh sách có sẵn trong bộ nhớ được chia trang mà không cần nguồn truy vấn")
   void phanTrangDanhSachCoSan() {
     loader.datDanhSach(DU_LIEU);

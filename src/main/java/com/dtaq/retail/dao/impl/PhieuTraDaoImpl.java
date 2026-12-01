@@ -198,7 +198,8 @@ public class PhieuTraDaoImpl implements PhieuTraDao {
 
   private static final String UPDATE_HOAN_TAT =
       "UPDATE \"PhieuTra\" SET \"trangThaiXuLyPhieu\" = 'HOAN_TAT', \"ngayHoanTat\" = ?"
-          + " WHERE \"maPhieuTra\" = ? AND \"trangThaiXuLyPhieu\" = 'CHO_XU_LY'";
+          + " WHERE \"maPhieuTra\" = ? AND \"trangThaiXuLyPhieu\" = 'CHO_XU_LY'"
+          + " AND \"trangThaiDuyet\" = 'DA_DUYET'";
 
   private final DataSource dataSource;
 

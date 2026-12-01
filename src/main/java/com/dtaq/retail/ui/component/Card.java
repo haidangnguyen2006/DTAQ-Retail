@@ -92,22 +92,22 @@ public class Card extends JPanel {
   /** Header chuẩn của một thẻ/khối nội dung. */
   public static JPanel buildHeader(String titleText, String subtitleText, JComponent trailing) {
     // Phần bên phải được co (chữ rút gọn "…") trước khi đẩy tiêu đề hay tràn khỏi thẻ.
-    JPanel header = new JPanel(new MigLayout("fillx, insets 0", "[grow]12[0:pref]", "[]"));
+    JPanel header = new JPanel(new MigLayout("fillx, insets 0", "[0:pref,grow]12[0:pref]", "[]"));
     header.setOpaque(false);
 
-    JPanel titleBlock = new JPanel(new MigLayout("insets 0, gapy 2", "[]", "[]"));
+    JPanel titleBlock = new JPanel(new MigLayout("fillx, insets 0, gapy 2", "[0:pref,grow]", "[]"));
     titleBlock.setOpaque(false);
     JLabel title = new JLabel(titleText);
     title.setFont(DtaqFonts.CARD_TITLE);
     title.setForeground(DtaqColors.TEXT);
-    titleBlock.add(title, "wrap");
+    titleBlock.add(title, "growx, wmin 0, wrap");
     if (subtitleText != null && !subtitleText.trim().isEmpty()) {
       JLabel subtitle = new JLabel(subtitleText);
       subtitle.setFont(DtaqFonts.BODY_13);
       subtitle.setForeground(DtaqColors.TEXT_MUTED);
-      titleBlock.add(subtitle);
+      titleBlock.add(subtitle, "growx, wmin 0");
     }
-    header.add(titleBlock, "align left, aligny center");
+    header.add(titleBlock, "growx, aligny center");
     if (trailing != null) {
       header.add(trailing, "align right, aligny center, wmin 0");
     }

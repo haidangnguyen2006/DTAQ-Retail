@@ -88,9 +88,10 @@ public final class SanPhamImpl implements SanPhamDao {
           + " \"trangThai\", \"soLanDoiTra\", \"soLanSua\")"
           + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
+  // Không ghi đè cột "trangThai" khi sửa hồ sơ máy (XBR-04/RB38-39) để không hoàn nguyên máy vừa bán.
   private static final String UPDATE_SAN_PHAM =
       "UPDATE \"SanPham\" SET \"maNCC\" = ?, \"maDongSP\" = ?, \"giaNhap\" = ?,"
-          + " \"ngayNhapKhoBanDau\" = ?, \"trangThai\" = ? WHERE \"soSerial\" = ?";
+          + " \"ngayNhapKhoBanDau\" = ? WHERE \"soSerial\" = ?";
 
   private static final String UPDATE_TRANG_THAI =
       "UPDATE \"SanPham\" SET \"trangThai\" = ? WHERE \"soSerial\" = ?";
@@ -209,8 +210,7 @@ public final class SanPhamImpl implements SanPhamDao {
       statement.setString(2, sanPham.dongSanPham().maDongSP());
       statement.setBigDecimal(3, sanPham.giaNhap());
       statement.setObject(4, sanPham.ngayNhapKhoBanDau());
-      statement.setString(5, sanPham.trangThai().name());
-      statement.setString(6, sanPham.soSerial());
+      statement.setString(5, sanPham.soSerial());
       if (statement.executeUpdate() != 1) {
         throw new DataAccessException("Không thể cập nhật sản phẩm " + sanPham.soSerial());
       }

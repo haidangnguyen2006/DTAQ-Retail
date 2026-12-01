@@ -35,7 +35,7 @@ public final class RestoreConfirmDialog extends ModalDialog {
   private final CardLayout stepLayout = new CardLayout();
   private final JPanel stepPanel = new JPanel(stepLayout);
   private final JCheckBox hieuMatDuLieu =
-      new JCheckBox("Tôi hiểu dữ liệu sau mốc backup sẽ bị mất");
+      new JCheckBox("Tôi hiểu dữ liệu sau mốc sao lưu sẽ bị mất");
   private final DtaqButton restoreBtn = DtaqButton.dangerSoft("Phục hồi");
   private final Runnable onConfirm;
 
@@ -103,7 +103,7 @@ public final class RestoreConfirmDialog extends ModalDialog {
     panel.setOpaque(false);
     panel.add(new InfoCallout(InfoCallout.Kind.DANGER,
         "Toàn bộ dữ liệu hiện tại sẽ bị thay thế bằng dữ liệu trong bản sao lưu. Hóa đơn, phiếu "
-            + "trả, phiếu đổi và sản phẩm được tạo sau mốc backup sẽ bị mất và không thể khôi "
+            + "trả, phiếu đổi và sản phẩm được tạo sau mốc sao lưu sẽ bị mất và không thể khôi "
             + "phục, trừ khi bạn phục hồi lại từ bản sao lưu an toàn."), "growx, wrap");
 
     hieuMatDuLieu.setFont(DtaqFonts.BODY_14);

@@ -47,7 +47,7 @@ public final class ThongKeSanPhamController {
       return KetQua.thanhCong(baoCao, "Tạo báo cáo doanh số theo sản phẩm thành công");
     } catch (DataAccessException e) {
       log.error("Lỗi khi thống kê doanh số theo sản phẩm", e);
-      return KetQua.loi("Không thể tải báo cáo doanh số theo sản phẩm: " + e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể tải báo cáo doanh số theo sản phẩm"));
     }
   }
 
@@ -65,7 +65,7 @@ public final class ThongKeSanPhamController {
       return KetQua.thanhCong(thongKeSanPhamDao.doiChieu(tuNgay, denNgay, maDongSP), null);
     } catch (DataAccessException e) {
       log.error("Lỗi khi tải giao dịch đối chiếu của {}", maDongSP, e);
-      return KetQua.loi("Không thể tải giao dịch đối chiếu: " + e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể tải giao dịch đối chiếu"));
     }
   }
 
@@ -107,12 +107,13 @@ public final class ThongKeSanPhamController {
       return KetQua.thanhCong(null, "Xuất báo cáo Excel thành công");
     } catch (RuntimeException e) {
       log.error("Lỗi khi xuất thống kê doanh số theo sản phẩm ra Excel", e);
-      return KetQua.loi("Không thể xuất tệp Excel: " + e.getMessage());
+      return KetQua.loi("Không thể xuất tệp Excel. Kiểm tra tệp có đang mở hoặc quyền ghi thư mục.");
     }
   }
 
   private static void yeuCauQuanLy() {
     boolean laQuanLy = CurrentSession.get()
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong())
         .map(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
         .orElse(false);
     if (!laQuanLy) {

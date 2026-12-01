@@ -61,6 +61,15 @@ class PgCommandExecutorTest {
   }
 
   @Test
+  void lenhRestoreCoSoDuLieuRong() {
+    List<String> lenh = executor.lenhRestoreCleanDb(Path.of("/tmp/dtaq-test.dump"));
+    assertTrue(lenh.containsAll(List.of("-w", "--single-transaction", "--no-owner", "--no-privileges")));
+    assertFalse(lenh.contains("--clean"));
+    assertFalse(lenh.contains("--if-exists"));
+    assertFalse(lenh.stream().anyMatch(thamSo -> thamSo.contains(MAT_KHAU)));
+  }
+
+  @Test
   @DisplayName("Mật khẩu không bao giờ nằm trong danh sách tham số của pg_dump")
   void lenhDumpKhongLoMatKhau() {
     List<String> lenh = executor.lenhDump(Path.of("/tmp/dtaq-test.dump"));

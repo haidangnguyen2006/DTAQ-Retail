@@ -127,7 +127,8 @@ class RetailInvoicePageTest {
     try (Stream<Path> tep = Files.list(thuMuc)) {
       assertEquals(
           List.of("HDT-2026-000001.properties"),
-          tep.map(tepCon -> tepCon.getFileName().toString()).sorted().toList());
+          tep.map(tepCon -> tepCon.getFileName().toString())
+              .filter(ten -> ten.endsWith(".properties")).sorted().toList());
     }
   }
 
@@ -206,6 +207,28 @@ class RetailInvoicePageTest {
 
     assertEquals("40.000", truongForm(page, "cashField").getText());
     assertEquals("5.000 VNĐ", ((JLabel) truong(page, "changeLabel")).getText());
+  }
+
+  @Test
+  void doiTuKhoaRoiEnterKhongThemSanPhamTuKetQuaCu() throws Exception {
+    javax.swing.SwingUtilities.invokeAndWait(() -> {
+      RetailInvoicePage page = new RetailInvoicePage(nhanVienGia());
+      List<RetailInvoicePage.ProductResult> daThem = new ArrayList<>();
+      List<String> daTim = new ArrayList<>();
+      page.setOnAddToCart(daThem::add);
+      page.setOnProductSearch(daTim::add);
+      var input = truongForm(page, "productSearchField").getTextField();
+      input.setText("Máy giặt");
+      page.renderSearchResults(List.of(new RetailInvoicePage.ProductResult(
+          "DSP-01", "Máy giặt", 5, "10%", 1000000)));
+
+      input.setText("Tủ lạnh");
+      input.postActionEvent();
+
+      assertTrue(daThem.isEmpty());
+      assertEquals(List.of("Tủ lạnh"), daTim);
+      page.onHide();
+    });
   }
 
   @Test

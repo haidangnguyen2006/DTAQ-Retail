@@ -55,6 +55,11 @@ public final class KhachHangPicker {
     return Optional.ofNullable(dialog.ketQua);
   }
 
+  /** Đọc lại hồ sơ khách đã chọn theo mã, dùng từ luồng nền. */
+  public Optional<KhachHang> timTheoMa(String maKH) {
+    return controller.timTheoMa(maKH);
+  }
+
   private static final class PickerDialog extends ModalDialog {
 
     private static final Logger log = LoggerFactory.getLogger(PickerDialog.class);

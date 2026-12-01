@@ -36,6 +36,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import javax.sql.DataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Xử lý nghiệp vụ lập hóa đơn bán hàng tại quầy (UC003, đợt W1).
@@ -57,6 +59,7 @@ import javax.sql.DataSource;
  */
 public final class BanHangController {
 
+  private static final Logger log = LoggerFactory.getLogger(BanHangController.class);
   private static final BigDecimal KHONG = BigDecimal.ZERO.setScale(0);
   private static final BigDecimal TRAM = BigDecimal.valueOf(100);
   private static final int SO_KET_QUA_TOI_DA = 20;
@@ -249,13 +252,15 @@ public final class BanHangController {
           false, "Dòng sản phẩm " + maDongSP + " đã hết hàng", hoaDonHienTai());
     }
     int hienTai = soLuongTheoDong.getOrDefault(maDongSP, 0);
-    if (hienTai + soLuong > dong.tonKho()) {
+    if (soLuong > dong.tonKho() - hienTai) {
       return new KetQuaDoiDong(
           false, "Dòng sản phẩm " + maDongSP + " chỉ còn " + dong.tonKho() + " máy",
           hoaDonHienTai());
     }
-    soLuongTheoDong.put(maDongSP, hienTai + soLuong);
-    return new KetQuaDoiDong(true, "Đã thêm dòng sản phẩm " + maDongSP, hoaDonHienTai());
+    Map<String, Integer> gioMoi = new LinkedHashMap<>(soLuongTheoDong);
+    gioMoi.put(maDongSP, hienTai + soLuong);
+    return new KetQuaDoiDong(true, "Đã thêm dòng sản phẩm " + maDongSP,
+        capNhatGio(dongSanPham, gioMoi));
   }
 
   /**
@@ -284,9 +289,10 @@ public final class BanHangController {
           false, "Dòng sản phẩm " + maDongSP + " chỉ còn " + dong.tonKho() + " máy",
           hoaDonHienTai());
     }
-    soLuongTheoDong.put(maDongSP, soLuong);
+    Map<String, Integer> gioMoi = new LinkedHashMap<>(soLuongTheoDong);
+    gioMoi.put(maDongSP, soLuong);
     return new KetQuaDoiDong(true, "Đã cập nhật số lượng dòng sản phẩm " + maDongSP,
-        hoaDonHienTai());
+        capNhatGio(dongSanPham, gioMoi));
   }
 
   /**
@@ -296,10 +302,19 @@ public final class BanHangController {
    * @return hóa đơn hiện tại sau khi bỏ; không bao giờ {@code null}
    */
   public HoaDonTinh boDong(String maDongSP) {
-    if (maDongSP != null) {
-      soLuongTheoDong.remove(maDongSP);
+    if (!soLuongTheoDong.containsKey(maDongSP)) {
+      return hoaDonHienTai();
     }
-    return hoaDonHienTai();
+    Map<String, Integer> gioMoi = new LinkedHashMap<>(soLuongTheoDong);
+    gioMoi.remove(maDongSP);
+    return capNhatGio(gioMoi.isEmpty() ? Map.of() : docDong(List.of()), gioMoi);
+  }
+
+  private HoaDonTinh capNhatGio(Map<String, DongBan> dongSanPham, Map<String, Integer> gioMoi) {
+    HoaDonTinh hoaDon = tinhHoaDon(dongSanPham, gioMoi);
+    soLuongTheoDong.clear();
+    soLuongTheoDong.putAll(gioMoi);
+    return hoaDon;
   }
 
   /**
@@ -321,14 +336,19 @@ public final class BanHangController {
   }
 
   private HoaDonTinh tinhHoaDon(Map<String, DongBan> dongSanPham) {
-    if (soLuongTheoDong.isEmpty()) {
+    return tinhHoaDon(dongSanPham, soLuongTheoDong);
+  }
+
+  private HoaDonTinh tinhHoaDon(Map<String, DongBan> dongSanPham,
+      Map<String, Integer> soLuongCacDong) {
+    if (soLuongCacDong.isEmpty()) {
       return HoaDonTinh.rong();
     }
-    List<DongGio> dongHang = new ArrayList<>(soLuongTheoDong.size());
+    List<DongGio> dongHang = new ArrayList<>(soLuongCacDong.size());
     BigDecimal tongTruocThue = KHONG;
     BigDecimal tongKhuyenMai = KHONG;
     BigDecimal tongThue = KHONG;
-    for (Map.Entry<String, Integer> entry : soLuongTheoDong.entrySet()) {
+    for (Map.Entry<String, Integer> entry : soLuongCacDong.entrySet()) {
       DongBan dong = dongSanPham.get(entry.getKey());
       if (dong == null) {
         continue;
@@ -356,9 +376,19 @@ public final class BanHangController {
     if (dongHang.isEmpty()) {
       return HoaDonTinh.rong();
     }
+    BigDecimal tongThanhToan = tongTruocThue.add(tongThue);
+    try {
+      // Giao diện và dữ liệu tiền mặt dùng long. Từ chối trước khi cập nhật giỏ hoặc ghi hóa đơn.
+      tongThanhToan.longValueExact();
+      tongKhuyenMai.longValueExact();
+      for (DongGio dong : dongHang) {
+        TienUtil.lamTron(dong.donGiaTruocThue()).longValueExact();
+      }
+    } catch (ArithmeticException e) {
+      throw new IllegalArgumentException("Số tiền hóa đơn vượt quá giới hạn hỗ trợ", e);
+    }
     return new HoaDonTinh(
-        List.copyOf(dongHang), tongTruocThue, tongKhuyenMai, tongThue,
-        tongTruocThue.add(tongThue));
+        List.copyOf(dongHang), tongTruocThue, tongKhuyenMai, tongThue, tongThanhToan);
   }
 
   /**
@@ -478,12 +508,21 @@ public final class BanHangController {
     }
     boolean chonTrongGiaoDich = dongSanPhamDao != null;
     List<SanPham> may = chonTrongGiaoDich ? List.of() : docMay();
-    HoaDonTinh hoaDon =
-        tinhHoaDon(chonTrongGiaoDich ? docDong(List.of()) : docDongSanPham(may));
+    Map<String, DongBan> dongHienHanh =
+        chonTrongGiaoDich ? docDong(List.of()) : docDongSanPham(may);
+    List<String> dongNgungBan = soLuongTheoDong.keySet().stream()
+        .filter(ma -> !dongHienHanh.containsKey(ma))
+        .toList();
+    if (!dongNgungBan.isEmpty()) {
+      dongNgungBan.forEach(soLuongTheoDong::remove);
+      return thatBai("Dòng sản phẩm " + dongNgungBan.getFirst()
+          + " đã ngừng kinh doanh và được gỡ khỏi giỏ hàng. Vui lòng kiểm tra lại rồi thanh toán");
+    }
+    HoaDonTinh hoaDon = tinhHoaDon(dongHienHanh);
     if (hoaDon.dongHang().isEmpty()) {
       return thatBai("Hóa đơn chưa có sản phẩm");
     }
-    long tongThanhToan = hoaDon.tongThanhToan().longValue();
+    long tongThanhToan = hoaDon.tongThanhToan().longValueExact();
     if (tongDangHienThi != KHONG_DOI_CHIEU && tongDangHienThi != tongThanhToan) {
       return thatBai("Giá hoặc khuyến mãi vừa thay đổi. Tổng mới: "
           + TienUtil.dinhDang(tongThanhToan) + ". Vui lòng kiểm tra lại rồi thanh toán");
@@ -524,10 +563,17 @@ public final class BanHangController {
     }
     long tongPhaiTra = tongTruocThue + tongThue;
     String maTam = maTamHienTai;
-    if (maTam != null) {
-      hoaDonTamDao.xoa(maTam);
-    }
+    // Hóa đơn đã cam kết trong CSDL: luôn xóa giỏ trước và coi việc xóa tệp tạm là hậu xử lý an toàn
+    // để lỗi xóa tệp không làm giao diện báo thất bại giả và thu ngân thanh toán trùng.
     xoaGio();
+    if (maTam != null) {
+      try {
+        hoaDonTamDao.xoa(maTam);
+      } catch (RuntimeException e) {
+        log.warn("Hóa đơn {} đã ghi thành công nhưng không xóa được hóa đơn tạm {}: {}",
+            maHD, maTam, e.getMessage());
+      }
+    }
     return new KetQuaThanhToan(
         true,
         "Thanh toán thành công",
@@ -719,13 +765,21 @@ public final class BanHangController {
    * @throws IllegalArgumentException nếu không tìm thấy hóa đơn tạm
    */
   public KetQuaKhoiPhuc khoiPhucBanTam(String maTam) {
+    return khoiPhucBanTam(maTam, null);
+  }
+
+  /** Mở bản tạm của nhân viên đang lập hóa đơn tại quầy. */
+  public KetQuaKhoiPhuc khoiPhucBanTam(String maTam, String maNhanVien) {
     Optional<HoaDonTamDao.HoaDonTam> timThay =
         maTam == null ? Optional.empty() : hoaDonTamDao.findById(maTam);
     if (timThay.isEmpty()) {
       throw new IllegalArgumentException("Không tìm thấy hóa đơn tạm " + maTam);
     }
     HoaDonTamDao.HoaDonTam banTam = timThay.get();
-    soLuongTheoDong.clear();
+    if (maNhanVien != null && !maNhanVien.equals(banTam.maNV())) {
+      throw new IllegalArgumentException("Không tìm thấy hóa đơn tạm " + maTam);
+    }
+    Map<String, Integer> soLuongKhoiPhuc = new LinkedHashMap<>();
     List<String> dongDaDieuChinh = new ArrayList<>();
     List<HoaDonTamDao.DongTam> dongHang =
         banTam.dongHang() == null ? List.of() : banTam.dongHang();
@@ -735,7 +789,7 @@ public final class BanHangController {
         .toList());
     for (HoaDonTamDao.DongTam dong : dongHang) {
       DongBan thongTin = dong.maDongSP() == null ? null : dongSanPham.get(dong.maDongSP());
-      if (thongTin == null || thongTin.tonKho() == 0) {
+      if (thongTin == null || thongTin.tonKho() <= 0 || dong.soLuong() <= 0) {
         dongDaDieuChinh.add(dong.maDongSP());
         continue;
       }
@@ -743,11 +797,18 @@ public final class BanHangController {
       if (soLuong != dong.soLuong()) {
         dongDaDieuChinh.add(dong.maDongSP());
       }
-      soLuongTheoDong.put(dong.maDongSP(), soLuong);
+      soLuongKhoiPhuc.put(dong.maDongSP(), soLuong);
     }
+    // Tính tổng và tra khuyến mãi trước khi nhận tệp. Nếu lỗi, cả giỏ hiện tại và bản tạm còn nguyên.
+    HoaDonTinh hoaDon = tinhHoaDon(dongSanPham, soLuongKhoiPhuc);
+    List<String> dongDaSua = List.copyOf(dongDaDieuChinh);
+    if (!hoaDonTamDao.nhanNeuKhongDoi(banTam)) {
+      throw new IllegalArgumentException("Hóa đơn tạm đã thay đổi. Vui lòng mở lại danh sách");
+    }
+    soLuongTheoDong.clear();
+    soLuongTheoDong.putAll(soLuongKhoiPhuc);
     maTamHienTai = maTam;
-    hoaDonTamDao.xoa(maTam);
-    return new KetQuaKhoiPhuc(banTam, List.copyOf(dongDaDieuChinh), hoaDonHienTai());
+    return new KetQuaKhoiPhuc(banTam, dongDaSua, hoaDon);
   }
 
   /**

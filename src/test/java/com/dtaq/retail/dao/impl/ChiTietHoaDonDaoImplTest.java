@@ -253,7 +253,7 @@ class ChiTietHoaDonDaoImplTest {
     HoaDon hoaDon = new HoaDon(
         HOA_DON_TAM,
         LocalDate.of(2026, 12, 31),
-        new NhanVien("NVBANHANG-2026-001", "Đăng bán hàng", "0900000002", null,
+        new NhanVien("NVBANHANG-2026-001", "Nguyễn Hải Đăng", "0900000002", null,
             LocalDate.of(2026, 1, 1), "NVBH2026001", "khong-dung-toi",
             LoaiQuyen.NHAN_VIEN_BAN_HANG, true),
         new KhachHang("KH-2026-000001", "Nguyễn Văn An", "0902100001", null),
@@ -294,7 +294,7 @@ class ChiTietHoaDonDaoImplTest {
     HoaDon hoaDon = new HoaDon(
         HOA_DON_TAM,
         LocalDate.of(2026, 12, 31),
-        new NhanVien("NVBANHANG-2026-001", "Đăng bán hàng", "0900000002", null,
+        new NhanVien("NVBANHANG-2026-001", "Nguyễn Hải Đăng", "0900000002", null,
             LocalDate.of(2026, 1, 1), "NVBH2026001", "khong-dung-toi",
             LoaiQuyen.NHAN_VIEN_BAN_HANG, true),
         new KhachHang("KH-2026-000001", "Nguyễn Văn An", "0902100001", null),

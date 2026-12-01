@@ -71,7 +71,7 @@ public final class SanPhamPicker {
   private static final class PickerDialog extends ModalDialog {
     private final SanPhamPicker picker;
     private final DefaultTableModel tableModel = DataTable.readOnlyModel(
-        new String[] {"Số serial", "Tình trạng", "Ngày nhập kho"}, 0);
+        new String[] {"Số serial", "Tình trạng", "Ngày nhập kho"});
     private final DataTable dataTable = new DataTable(tableModel, 38);
     private final JLabel summaryLabel = new JLabel();
     private final DtaqButton chonButton = DtaqButton.primary("Chọn máy");

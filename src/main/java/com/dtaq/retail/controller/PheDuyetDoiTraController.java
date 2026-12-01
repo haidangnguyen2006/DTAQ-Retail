@@ -115,6 +115,7 @@ public final class PheDuyetDoiTraController {
 
   private static void yeuCauQuanLy() {
     boolean laQuanLy = CurrentSession.get()
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong())
         .map(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
         .orElse(false);
     if (!laQuanLy) {

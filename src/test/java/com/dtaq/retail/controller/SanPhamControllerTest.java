@@ -16,19 +16,22 @@ import com.dtaq.retail.entity.DongSanPham;
 import com.dtaq.retail.entity.NhaCungCap;
 import com.dtaq.retail.entity.SanPham;
 import com.dtaq.retail.entity.TrangThaiSanPham;
+import com.dtaq.retail.util.ExcelImporter;
 import com.dtaq.retail.util.ExcelTemplate;
 import java.io.File;
 import java.math.BigDecimal;
-import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Kiểm thử UC008: thêm máy mới và đồng bộ tồn kho. */
 class SanPhamControllerTest {
@@ -319,43 +322,116 @@ class SanPhamControllerTest {
   }
 
   @Test
-  @DisplayName("Nhập Excel sản phẩm theo file mẫu phải thành công")
+  @DisplayName("Nhập tệp mẫu sản phẩm tăng đúng tồn theo dòng và dọn bằng trigger")
   void nhapDanhSach_thanhCong() throws Exception {
     Assumptions.assumeTrue(ConnectDB.isAvailable(), "Cơ sở dữ liệu không khả dụng");
+    var ds = ConnectDB.getDataSource();
+    var sanPhamDao = new SanPhamImpl(ds);
+    var dongDao = new DongSanPhamImpl(ds);
+    var controller = new SanPhamController(sanPhamDao, dongDao, new NhaCungCapImpl(ds), ds);
+    File tep = new File("docs/test-data/test_nhap_san_pham_hop_le.xlsx");
+    var doc = ExcelImporter.doc(tep, SanPhamController.specNhapSanPham());
+    assertTrue(doc.hopLe(), () -> doc.loi().toString());
+    assertEquals(8, doc.dong().size());
 
-    SanPhamDao sanPhamDao = new SanPhamImpl(ConnectDB.getDataSource());
-    DongSanPhamDao dongSanPhamDao = new DongSanPhamImpl(ConnectDB.getDataSource());
-    NhaCungCapDao nhaCungCapDao = new NhaCungCapImpl(ConnectDB.getDataSource());
-    SanPhamController controller = new SanPhamController(
-        sanPhamDao, dongSanPhamDao, nhaCungCapDao, ConnectDB.getDataSource());
+    var serials = new ArrayList<String>();
+    var tonTruoc = new HashMap<String, Integer>();
+    var soMayTheoDong = new HashMap<String, Integer>();
+    for (var dong : doc.dong()) {
+      String serial = (String) dong.giaTri().get("Số serial");
+      String maDong = (String) dong.giaTri().get("Mã dòng sản phẩm");
+      Assumptions.assumeFalse(sanPhamDao.existsSerial(serial), "Serial mẫu đã được nhập: " + serial);
+      serials.add(serial);
+      tonTruoc.put(maDong, dongDao.findById(maDong).orElseThrow().soLuongTon());
+      soMayTheoDong.merge(maDong, 1, Integer::sum);
+    }
 
-    DongSanPham dong = dongSanPhamDao.findAll().stream()
-        .filter(DongSanPham::trangThaiKinhDoanh)
-        .findFirst()
-        .orElseThrow();
-    NhaCungCap nhaCungCap = nhaCungCapDao.findAll().stream().findFirst().orElseThrow();
-    File file = Files.createTempFile("san-pham-import", ".xlsx").toFile();
-    String serial = "UC008-IMPORT-" + System.nanoTime();
-
-    ExcelTemplate.xuat(file, SanPhamController.specNhapSanPham(), List.<Object[]>of(new Object[] {
-        serial,
-        nhaCungCap.maNCC(),
-        dong.maDongSP(),
-        new BigDecimal("12000000"),
-        LocalDate.now(),
-        "SAN_SANG_BAN"
-    }));
-
-    SanPhamController.KetQua<SanPhamController.NhapKetQua> ketQua = controller.nhapDanhSach(file);
-    assertTrue(ketQua.thanhCong(), ketQua.thongBao());
-    assertEquals(1, ketQua.duLieu().soDong());
-    file.delete();
-
-    serialsCanXoa.add(serial);
-    dongCanReset.add(dong.maDongSP());
-    tonCu.add(dongSanPhamDao.findById(dong.maDongSP()).orElseThrow().soLuongTon() - 1);
+    try {
+      var ketQua = controller.nhapDanhSach(tep);
+      assertTrue(ketQua.thanhCong(), ketQua.thongBao());
+      assertEquals(8, ketQua.duLieu().soDong());
+      assertEquals("Nhập 8 sản phẩm thành công", ketQua.thongBao());
+      for (String serial : serials) {
+        var may = sanPhamDao.findBySerial(serial).orElseThrow();
+        assertEquals(TrangThaiSanPham.SAN_SANG_BAN, may.trangThai());
+      }
+      for (String maDong : tonTruoc.keySet()) {
+        assertEquals(tonTruoc.get(maDong) + soMayTheoDong.get(maDong),
+            dongDao.findById(maDong).orElseThrow().soLuongTon(), maDong);
+      }
+    } finally {
+      xoaSanPhamExcel(serials);
+      for (String maDong : tonTruoc.keySet()) {
+        assertEquals(tonTruoc.get(maDong), dongDao.findById(maDong).orElseThrow().soLuongTon(), maDong);
+      }
+      for (String serial : serials) {
+        assertFalse(sanPhamDao.existsSerial(serial), serial);
+      }
+    }
   }
 
+  @Test
+  void nhapDanhSach_tepMauLoiBaoViTriVaKhongGhiDuLieu() {
+    Assumptions.assumeTrue(ConnectDB.isAvailable(), "Cơ sở dữ liệu không khả dụng");
+    var ds = ConnectDB.getDataSource();
+    var sanPhamDao = new SanPhamImpl(ds);
+    var controller = new SanPhamController(sanPhamDao, new DongSanPhamImpl(ds), new NhaCungCapImpl(ds), ds);
+    String serial = "SP-EXCEL-LOI-001";
+    boolean daCo = sanPhamDao.existsSerial(serial);
+
+    var ketQua = controller.nhapDanhSach(new File("docs/test-data/test_nhap_san_pham_loi.xlsx"));
+
+    assertFalse(ketQua.thanhCong());
+    assertTrue(ketQua.thongBao().contains("Dòng 12 (Trạng thái)"), ketQua.thongBao());
+    assertEquals(daCo, sanPhamDao.existsSerial(serial));
+  }
+
+  @Test
+  void nhapDanhSach_loiNghiepVuKhongLuuMayHoacTangTon(@TempDir Path thuMuc) throws Exception {
+    Assumptions.assumeTrue(ConnectDB.isAvailable(), "Cơ sở dữ liệu không khả dụng");
+    var ds = ConnectDB.getDataSource();
+    var sanPhamDao = new SanPhamImpl(ds);
+    var dongDao = new DongSanPhamImpl(ds);
+    var controller = new SanPhamController(sanPhamDao, dongDao, new NhaCungCapImpl(ds), ds);
+    String maDong = "DSP-2026-000001";
+    String maNcc = "NCC-2026-000001";
+    String serial = "SP-EXCEL-ROLLBACK-" + java.util.UUID.randomUUID();
+    String serialLoi = serial + "-LOI";
+    int tonTruoc = dongDao.findById(maDong).orElseThrow().soLuongTon();
+    LocalDate homNay = LocalDate.now();
+    Object[] hopLe = {serial, maNcc, maDong, 12000000, homNay, null};
+    var cacDongLoi = List.of(
+        new Object[]{"SAM-TV-0001", maNcc, maDong, 12000000, homNay, null},
+        new Object[]{serialLoi, maNcc, "DSP-2026-000039", 12000000, homNay, null},
+        new Object[]{serialLoi, maNcc, maDong, 12000000, homNay.plusDays(1), null});
+    var thongBao = List.of("Số serial đã tồn tại", "ngừng kinh doanh", "tương lai");
+
+    try {
+      for (int i = 0; i < cacDongLoi.size(); i++) {
+        File tep = thuMuc.resolve("loi-nghiep-vu-" + i + ".xlsx").toFile();
+        ExcelTemplate.xuat(tep, SanPhamController.specNhapSanPham(), List.of(hopLe, cacDongLoi.get(i)));
+        var ketQua = controller.nhapDanhSach(tep);
+        assertFalse(ketQua.thanhCong());
+        assertTrue(ketQua.thongBao().contains(thongBao.get(i)), ketQua.thongBao());
+        assertFalse(sanPhamDao.existsSerial(serial));
+        assertFalse(sanPhamDao.existsSerial(serialLoi));
+        assertEquals(tonTruoc, dongDao.findById(maDong).orElseThrow().soLuongTon());
+      }
+    } finally {
+      xoaSanPhamExcel(List.of(serial, serialLoi));
+    }
+  }
+
+  private static void xoaSanPhamExcel(List<String> serials) throws Exception {
+    try (var conn = ConnectDB.getDataSource().getConnection();
+        var stmt = conn.prepareStatement("DELETE FROM \"SanPham\" WHERE \"soSerial\" = ?")) {
+      for (String serial : serials) {
+        stmt.setString(1, serial);
+        stmt.addBatch();
+      }
+      stmt.executeBatch();
+    }
+  }
 
   @Test
   @DisplayName("Không đổi được trạng thái máy bằng màn cập nhật (XBR-04)")

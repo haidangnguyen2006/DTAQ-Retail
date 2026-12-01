@@ -1,6 +1,7 @@
 package com.dtaq.retail.service;
 
 import com.dtaq.retail.config.ConnectDB;
+import com.dtaq.retail.config.DbMigration;
 import com.dtaq.retail.dao.LichSuSaoLuuDao;
 import com.dtaq.retail.dao.impl.LichSuSaoLuuDaoImpl;
 import com.dtaq.retail.entity.BackupRecord;
@@ -55,6 +56,7 @@ public class RestoreService {
       "DongSanPham",
       "SanPham",
       "KhuyenMai",
+      "ChiTietKhuyenMai",
       "HoaDon",
       "ChiTietHoaDon",
       "PhieuTra",
@@ -110,13 +112,13 @@ public class RestoreService {
   }
 
   /**
-   * Ngắt các kết nối khác rồi đóng bể kết nối dùng chung trước khi ghi đè cơ sở dữ liệu.
+   * Đóng bể kết nối dùng chung rồi ngắt các kết nối khác trước khi ghi đè cơ sở dữ liệu.
    *
    * <p>Móc dành cho lớp con trong kiểm thử; mặc định ủy quyền cho {@link ConnectDB}.
    */
   protected void dongKetNoi() {
-    ConnectDB.terminateOtherConnections();
     ConnectDB.close();
+    ConnectDB.terminateOtherConnections();
   }
 
   /** Mở lại bể kết nối dùng chung sau khi phục hồi xong; mặc định ủy quyền cho {@link ConnectDB}. */
@@ -188,10 +190,11 @@ public class RestoreService {
       throw new BackupException("Hệ thống đang bận, vui lòng thử lại sau");
     }
     AppState.State trangThaiTruoc = AppState.get();
+    boolean thanhCong = false;
     try {
       log.info("Bắt đầu phục hồi cơ sở dữ liệu từ {} (kho sao lưu {})", banGhi.fileName(),
           store.thuMuc().toAbsolutePath());
-      backupService.kiemTra(banGhi);
+      backupService.kiemTra(banGhi, BANG_COT_LOI);
       AppState.set(AppState.State.MAINTENANCE);
       saoLuuAnToan(nguoiThucHien);
 
@@ -202,12 +205,17 @@ public class RestoreService {
           log.warn("Cơ sở dữ liệu đích không tồn tại; tạo lại rồi phục hồi lần hai");
           PgCommandExecutor.KetQua taoCsdl = pg.createDatabase();
           if (!taoCsdl.thanhCong()) {
-            log.warn("Không tạo được cơ sở dữ liệu đích: {}", rutGon(taoCsdl.output()));
+            log.warn("Không thể tạo cơ sở dữ liệu đích: {}", moTaKetQua(taoCsdl));
+            throw new BackupException("Không thể tạo lại nơi lưu dữ liệu cửa hàng.");
           }
-          ketQua = pg.restore(banGhi.filePath());
+          ketQua = pg.restoreIntoCleanDb(banGhi.filePath());
+        } else if (!ketQua.thanhCong() && laLoiThieuBangKhiDon(ketQua)) {
+          log.warn("Schema đích thiếu bảng; thử tạo lại schema và phục hồi trong cùng giao dịch");
+          ketQua = pg.restoreReplacingPublicSchema(banGhi.filePath());
         }
         if (!ketQua.thanhCong()) {
-          throw new BackupException("Phục hồi thất bại: " + moTaKetQua(ketQua));
+          log.warn("Không thể phục hồi bản sao lưu: {}", moTaKetQua(ketQua));
+          throw new BackupException("Không thể phục hồi từ bản sao lưu đã chọn.");
         }
       } finally {
         moLaiKetNoi();
@@ -217,16 +225,26 @@ public class RestoreService {
         throw new BackupException(
             "Phục hồi xong nhưng không kết nối lại được cơ sở dữ liệu");
       }
+      try {
+        DbMigration.migrate(nguonDuLieuMoi());
+      } catch (IllegalStateException e) {
+        throw new BackupException("Đã nạp bản sao lưu nhưng không thể nâng cấp dữ liệu phục hồi", e);
+      }
       kiemTraSauPhucHoi();
 
       BackupRecord ketQua = ghiLichSuThanhCong(banGhi, nguoiThucHien, loaiGhi);
+      thanhCong = true;
       log.info("Đã phục hồi cơ sở dữ liệu từ {}", banGhi.fileName());
       return ketQua;
     } catch (RuntimeException e) {
       ghiLichSuThatBai(banGhi, nguoiThucHien, moTaNgoaiLe(e), loaiGhi);
       throw e;
     } finally {
-      khoiPhucTrangThai(trangThaiTruoc);
+      if (thanhCong) {
+        AppState.set(AppState.State.NORMAL);
+      } else {
+        khoiPhucTrangThai(trangThaiTruoc);
+      }
       MaintenanceLock.release();
     }
   }
@@ -273,7 +291,8 @@ public class RestoreService {
           "Không kiểm tra được dữ liệu sau phục hồi: " + e.getMessage(), e);
     }
     if (!thieu.isEmpty()) {
-      throw new BackupException("Dữ liệu phục hồi thiếu bảng: " + String.join(", ", thieu));
+      log.warn("Dữ liệu phục hồi thiếu bảng: {}", thieu);
+      throw new BackupException("Dữ liệu phục hồi thiếu thông tin bắt buộc.");
     }
   }
 
@@ -333,11 +352,22 @@ public class RestoreService {
 
   private static boolean laLoiKhongTonTai(PgCommandExecutor.KetQua ketQua) {
     String output = ketQua.output();
-    if (output == null) {
+    if (ketQua.timeout() || output == null) {
       return false;
     }
     String chuan = output.toLowerCase(Locale.ROOT);
-    return chuan.contains("does not exist") || chuan.contains("không tồn tại");
+    return (chuan.contains("database \"") && chuan.contains("does not exist"))
+        || (chuan.contains("cơ sở dữ liệu \"") && chuan.contains("không tồn tại"));
+  }
+
+  private static boolean laLoiThieuBangKhiDon(PgCommandExecutor.KetQua ketQua) {
+    if (ketQua.timeout() || ketQua.output() == null) {
+      return false;
+    }
+    String output = ketQua.output().toLowerCase(Locale.ROOT);
+    return output.lines().anyMatch(dong -> dong.contains("error: relation ")
+        && dong.contains(" does not exist"))
+        && output.lines().anyMatch(dong -> dong.startsWith("command was: drop "));
   }
 
   private static String moTaKetQua(PgCommandExecutor.KetQua ketQua) {

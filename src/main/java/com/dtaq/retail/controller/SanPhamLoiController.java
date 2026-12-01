@@ -16,7 +16,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -58,15 +57,9 @@ public final class SanPhamLoiController {
    * @return danh sách sản phẩm lỗi
    */
   public List<SanPhamLoi> layDanhSach(TrangThaiXuLyLoi trangThaiLoc) {
-    try {
-      if (trangThaiLoc == null) {
-        return sanPhamLoiDao.findAll();
-      }
-      return sanPhamLoiDao.findByTinhTrang(trangThaiLoc);
-    } catch (DataAccessException e) {
-      log.error("Lỗi khi tải danh sách sản phẩm lỗi", e);
-      return Collections.emptyList();
-    }
+    return trangThaiLoc == null
+        ? sanPhamLoiDao.findAll()
+        : sanPhamLoiDao.findByTinhTrang(trangThaiLoc);
   }
 
   /**
@@ -136,7 +129,7 @@ public final class SanPhamLoiController {
       sanPhamOpt = sanPhamDao.findById(serialChuanHoa);
     } catch (DataAccessException e) {
       log.error("Lỗi khi tra cứu sản phẩm theo serial: {}", serialChuanHoa, e);
-      return KetQua.loi("Không thể tra cứu sản phẩm trong hệ thống: " + e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể tra cứu sản phẩm trong hệ thống"));
     }
 
     if (sanPhamOpt.isEmpty()) {
@@ -157,7 +150,7 @@ public final class SanPhamLoiController {
       }
     } catch (DataAccessException e) {
       log.error("Lỗi khi kiểm tra hồ sơ lỗi đang xử lý của máy: {}", serialChuanHoa, e);
-      return KetQua.loi("Không thể kiểm tra tình trạng xử lý của máy: " + e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể kiểm tra tình trạng xử lý của máy"));
     }
 
     PhieuTra phieuTra = (maPhieuTra != null && !maPhieuTra.isBlank())
@@ -172,6 +165,19 @@ public final class SanPhamLoiController {
       boolean oldAutoCommit = conn.getAutoCommit();
       conn.setAutoCommit(false);
       try {
+        // Khóa dòng SanPham trước khi kiểm tra trùng hồ sơ đang xử lý và cập nhật trạng thái máy.
+        TrangThaiSanPham trangThaiKhoa = khoaTrangThaiSanPham(conn, serialChuanHoa);
+        if (trangThaiKhoa == TrangThaiSanPham.DA_THANH_LY
+            || trangThaiKhoa == TrangThaiSanPham.DA_TRA_NHA_CUNG_CAP) {
+          throw new DataAccessException(
+              "Máy đã thanh lý hoặc đã trả nhà cung cấp, không thể ghi nhận lỗi mới");
+        }
+        String maLoiDangXuLy = timMaLoiDangXuLy(conn, serialChuanHoa);
+        if (maLoiDangXuLy != null) {
+          throw new DataAccessException(
+              "Máy đã có hồ sơ lỗi đang trong quá trình xử lý (Mã: " + maLoiDangXuLy + ")");
+        }
+
         String maLoi = MaGenerator.next(conn, "SanPhamLoi", "maLoi", "SPL");
         SanPham sp = sanPhamOpt.get();
         SanPhamLoi spl = new SanPhamLoi(
@@ -187,17 +193,25 @@ public final class SanPhamLoiController {
 
         sanPhamLoiDao.insert(conn, spl);
 
-        if (sp.trangThai() == TrangThaiSanPham.SAN_SANG_BAN) {
+        if (trangThaiKhoa == TrangThaiSanPham.SAN_SANG_BAN) {
           capNhatTrangThaiSanPham(conn, serialChuanHoa, TrangThaiSanPham.HANG_LOI);
         }
 
         conn.commit();
         return KetQua.thanhCong(spl, "Ghi nhận sản phẩm lỗi thành công");
       } catch (Exception e) {
-        conn.rollback();
+        try {
+          conn.rollback();
+        } catch (SQLException rollbackEx) {
+          e.addSuppressed(rollbackEx);
+        }
         throw e;
       } finally {
-        conn.setAutoCommit(oldAutoCommit);
+        try {
+          conn.setAutoCommit(oldAutoCommit);
+        } catch (SQLException ignored) {
+          // Kết nối đóng ngay sau đây.
+        }
       }
     } catch (SQLException | DataAccessException e) {
       log.error("Lỗi khi lưu hồ sơ sản phẩm lỗi", e);
@@ -235,7 +249,7 @@ public final class SanPhamLoiController {
       splOpt = sanPhamLoiDao.findById(maChuanHoa);
     } catch (DataAccessException e) {
       log.error("Lỗi khi tìm hồ sơ lỗi để cập nhật trạng thái: {}", maChuanHoa, e);
-      return KetQua.loi("Không thể tra cứu hồ sơ lỗi: " + e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể tra cứu hồ sơ lỗi"));
     }
 
     if (splOpt.isEmpty()) {
@@ -264,12 +278,13 @@ public final class SanPhamLoiController {
       boolean oldAutoCommit = conn.getAutoCommit();
       conn.setAutoCommit(false);
       try {
-        // Khóa hồ sơ và kiểm lại trạng thái: hai người cùng xử lý không ghi đè quyết định của nhau.
+        // Thứ tự khóa cố định SanPham -> SanPhamLoi để tránh deadlock và tránh dùng trạng thái máy cũ.
+        TrangThaiSanPham trangThaiMayKhoa = khoaTrangThaiSanPham(conn, soSerial);
         try (PreparedStatement khoa = conn.prepareStatement(
             "SELECT \"tinhTrangXuLy\" FROM \"SanPhamLoi\" WHERE \"maLoi\" = ? FOR UPDATE")) {
           khoa.setString(1, maChuanHoa);
           try (ResultSet dong = khoa.executeQuery()) {
-            if (dong.next() && !hienTai.name().equals(dong.getString(1))) {
+            if (!dong.next() || !hienTai.name().equals(dong.getString(1))) {
               throw new DataAccessException(
                   "Hồ sơ lỗi vừa được người khác cập nhật. Vui lòng tải lại danh sách.");
             }
@@ -284,22 +299,56 @@ public final class SanPhamLoiController {
 
         // Máy DA_BAN là máy của khách: hồ sơ theo dõi việc xử lý, còn trạng thái máy giữ nguyên để
         // quyền đổi/trả theo hóa đơn gốc không bị mất và máy không quay lại kho ngoài luồng đổi/trả.
-        if (spl.sanPham().trangThai() != TrangThaiSanPham.DA_BAN) {
+        if (trangThaiMayKhoa != TrangThaiSanPham.DA_BAN) {
           capNhatTrangThaiSanPham(conn, soSerial, trangThaiSpMoi);
         }
 
         conn.commit();
         return KetQua.thanhCong(null, "Chuyển trạng thái xử lý lỗi thành công");
       } catch (Exception e) {
-        conn.rollback();
+        try {
+          conn.rollback();
+        } catch (SQLException rollbackEx) {
+          e.addSuppressed(rollbackEx);
+        }
         throw e;
       } finally {
-        conn.setAutoCommit(oldAutoCommit);
+        try {
+          conn.setAutoCommit(oldAutoCommit);
+        } catch (SQLException ignored) {
+          // Kết nối đóng ngay sau đây.
+        }
       }
     } catch (SQLException | DataAccessException e) {
       log.error("Lỗi khi cập nhật trạng thái hồ sơ lỗi", e);
       return KetQua.loi(DataAccessException.thongBao(
           e, "Không thể cập nhật trạng thái hồ sơ lỗi. Vui lòng thử lại."));
+    }
+  }
+
+  private TrangThaiSanPham khoaTrangThaiSanPham(Connection conn, String soSerial)
+      throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT \"trangThai\" FROM \"SanPham\" WHERE \"soSerial\" = ? FOR UPDATE")) {
+      ps.setString(1, soSerial);
+      try (ResultSet rs = ps.executeQuery()) {
+        if (!rs.next()) {
+          throw new DataAccessException(
+              "Không tìm thấy sản phẩm có số serial " + soSerial + " trong hệ thống");
+        }
+        return TrangThaiSanPham.valueOf(rs.getString(1));
+      }
+    }
+  }
+
+  private String timMaLoiDangXuLy(Connection conn, String soSerial) throws SQLException {
+    try (PreparedStatement ps = conn.prepareStatement(
+        "SELECT \"maLoi\" FROM \"SanPhamLoi\" WHERE \"soSerial\" = ?"
+            + " AND \"tinhTrangXuLy\" IN ('CHO_XU_LY', 'DA_GUI_BAO_HANH') LIMIT 1")) {
+      ps.setString(1, soSerial);
+      try (ResultSet rs = ps.executeQuery()) {
+        return rs.next() ? rs.getString(1) : null;
+      }
     }
   }
 

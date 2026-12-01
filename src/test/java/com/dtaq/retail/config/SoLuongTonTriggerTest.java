@@ -151,6 +151,105 @@ class SoLuongTonTriggerTest {
         "RB37: soLuongTon phai bang so may SAN_SANG_BAN");
   }
 
+  @Test
+  @DisplayName("RB37: hai giao dịch đồng thời bán hai serial cùng dòng không làm lệch soLuongTon")
+  void haiGiaoDichDongThoiCapNhatHaiSerialKhongLamLechSoLuongTon() throws Exception {
+    try (PreparedStatement ps = ketNoi.prepareStatement(
+        "SELECT pg_get_functiondef('fn_dong_san_pham_cap_nhat_ton'::regproc)");
+        ResultSet rs = ps.executeQuery()) {
+      Assumptions.assumeTrue(
+          rs.next() && (rs.getString(1).contains("FOR NO KEY UPDATE")
+              || rs.getString(1).contains("FOR UPDATE")),
+          "V18/V19 chưa được áp dụng");
+    }
+
+    String maDong = "DSP-9999-999901";
+    String serial1 = "TEST-CONC-0001";
+    String serial2 = "TEST-CONC-0002";
+    String maDanhMuc;
+    try (PreparedStatement ps = ketNoi.prepareStatement(
+        "SELECT \"maDanhMuc\" FROM \"DanhMucSanPham\" ORDER BY \"maDanhMuc\" LIMIT 1");
+        ResultSet rs = ps.executeQuery()) {
+      assertTrue(rs.next());
+      maDanhMuc = rs.getString(1);
+    }
+    String maNCC = maNhaCungCapDauTien();
+
+    try (Connection setup = ConnectDB.getDataSource().getConnection()) {
+      try (PreparedStatement ps = setup.prepareStatement(
+          "INSERT INTO \"DongSanPham\" (\"maDongSP\", \"tenDongSP\", \"maDanhMuc\", \"donViTinh\", "
+              + "\"soLuongTon\", \"thue\", \"donGiaBanTruocThue\", \"trangThaiKinhDoanh\") "
+              + "VALUES (?, 'Dòng kiểm thử đồng thời', ?, 'Chiếc', 0, 10, 1000000, TRUE)")) {
+        ps.setString(1, maDong);
+        ps.setString(2, maDanhMuc);
+        ps.executeUpdate();
+      }
+      for (String serial : List.of(serial1, serial2)) {
+        try (PreparedStatement ps = setup.prepareStatement(
+            "INSERT INTO \"SanPham\" (\"soSerial\", \"maNCC\", \"maDongSP\", \"giaNhap\", "
+                + "\"ngayNhapKhoBanDau\", \"trangThai\", \"soLanDoiTra\", \"soLanSua\") "
+                + "VALUES (?, ?, ?, 1000000, CURRENT_DATE, 'SAN_SANG_BAN', 0, 0)")) {
+          ps.setString(1, serial);
+          ps.setString(2, maNCC);
+          ps.setString(3, maDong);
+          ps.executeUpdate();
+        }
+      }
+    }
+
+    try (Connection c1 = ConnectDB.getDataSource().getConnection();
+        Connection c2 = ConnectDB.getDataSource().getConnection();
+        var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+      c1.setAutoCommit(false);
+      c2.setAutoCommit(false);
+      // c1 cập nhật serial1 trước để giữ khóa dòng DongSanPham.
+      try (PreparedStatement ps = c1.prepareStatement(
+          "UPDATE \"SanPham\" SET \"trangThai\" = 'DA_BAN' WHERE \"soSerial\" = ?")) {
+        ps.setString(1, serial1);
+        assertEquals(1, ps.executeUpdate());
+      }
+      var batDauC2 = new java.util.concurrent.CountDownLatch(1);
+      var xongC2 = pool.submit(() -> {
+        batDauC2.countDown();
+        try (PreparedStatement ps = c2.prepareStatement(
+            "UPDATE \"SanPham\" SET \"trangThai\" = 'DA_BAN' WHERE \"soSerial\" = ?")) {
+          ps.setString(1, serial2);
+          ps.executeUpdate();
+        }
+        c2.commit();
+        return null;
+      });
+      assertTrue(batDauC2.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      Thread.sleep(150);
+      c1.commit();
+      xongC2.get(10, java.util.concurrent.TimeUnit.SECONDS);
+
+      try (Connection kiemTra = ConnectDB.getDataSource().getConnection();
+          PreparedStatement ps = kiemTra.prepareStatement(
+              "SELECT \"soLuongTon\" FROM \"DongSanPham\" WHERE \"maDongSP\" = ?")) {
+        ps.setString(1, maDong);
+        try (ResultSet rs = ps.executeQuery()) {
+          assertTrue(rs.next());
+          assertEquals(0, rs.getInt(1),
+              "RB37: sau khi bán cả 2 máy đồng thời, soLuongTon phải là 0");
+        }
+      }
+    } finally {
+      try (Connection cleanup = ConnectDB.getDataSource().getConnection()) {
+        try (PreparedStatement ps = cleanup.prepareStatement(
+            "DELETE FROM \"SanPham\" WHERE \"maDongSP\" = ?")) {
+          ps.setString(1, maDong);
+          ps.executeUpdate();
+        }
+        try (PreparedStatement ps = cleanup.prepareStatement(
+            "DELETE FROM \"DongSanPham\" WHERE \"maDongSP\" = ?")) {
+          ps.setString(1, maDong);
+          ps.executeUpdate();
+        }
+      }
+    }
+  }
+
   private int tonCuaDong(String maDongSP) throws SQLException {
     String sql = "SELECT \"soLuongTon\" FROM \"DongSanPham\" WHERE \"maDongSP\" = ?";
     try (PreparedStatement ps = ketNoi.prepareStatement(sql)) {

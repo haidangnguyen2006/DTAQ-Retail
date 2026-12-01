@@ -33,8 +33,8 @@ class HealthConfigTest {
 
   private static final List<String> BANG_COT_LOI_MAC_DINH = List.of(
       "NhanVien", "KhachHang", "DanhMucSanPham", "NhaCungCap", "DongSanPham", "SanPham",
-      "KhuyenMai", "HoaDon", "ChiTietHoaDon", "PhieuTra", "ChiTietPhieuTra", "PhieuDoi",
-      "ChiTietPhieuDoi", "SanPhamLoi");
+      "KhuyenMai", "ChiTietKhuyenMai", "HoaDon", "ChiTietHoaDon", "PhieuTra", "ChiTietPhieuTra",
+      "PhieuDoi", "ChiTietPhieuDoi", "SanPhamLoi");
 
   @TempDir
   Path tempDir;
