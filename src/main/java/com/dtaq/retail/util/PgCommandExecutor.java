@@ -6,6 +6,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -97,26 +98,63 @@ public class PgCommandExecutor {
 
   /** Sao lưu toàn bộ cơ sở dữ liệu ra tệp định dạng nén của {@code pg_dump}. */
   public KetQua dump(Path output) {
-    return chay(lenhDump(output), TIMEOUT_SAO_LUU);
+    return chay(lenhDump(output), TIMEOUT_SAO_LUU, true);
   }
 
   /** Phục hồi cơ sở dữ liệu từ tệp sao lưu. */
   public KetQua restore(Path dump) {
-    return chay(lenhRestore(dump), TIMEOUT_SAO_LUU);
+    return chay(lenhRestore(dump), TIMEOUT_SAO_LUU, true);
+  }
+
+  /** Nạp tệp vào cơ sở dữ liệu vừa tạo, không chạy các câu lệnh DROP. */
+  public KetQua restoreIntoCleanDb(Path dump) {
+    return chay(lenhRestoreCleanDb(dump), TIMEOUT_SAO_LUU, true);
+  }
+
+  /** Tạo lại schema và nạp dump trong cùng giao dịch để giữ lại dữ liệu nếu nạp thất bại. */
+  public KetQua restoreReplacingPublicSchema(Path dump) {
+    Path script = null;
+    try {
+      script = Files.createTempFile("dtaq-restore-", ".sql");
+      KetQua giaiNen = chay(List.of(pgRestore.toString(), "--no-owner", "--no-privileges",
+          "--file", script.toString(), "--", dump.toString()), TIMEOUT_SAO_LUU, false);
+      if (!giaiNen.thanhCong()) {
+        return giaiNen;
+      }
+      Path psql = pgRestore.resolveSibling(pgRestore.toString().endsWith(".exe") ? "psql.exe" : "psql");
+      List<String> lenh = new ArrayList<>(List.of(psql.toString(), "-X", "-w",
+          "--single-transaction", "--set=ON_ERROR_STOP=1"));
+      themKetNoi(lenh);
+      lenh.addAll(List.of("-c", "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
+          "-f", script.toString()));
+      return chay(lenh, TIMEOUT_SAO_LUU, true);
+    } catch (IOException e) {
+      return new KetQua(-1, "Không thể tạo tệp SQL tạm để phục hồi", false);
+    } finally {
+      if (script != null) {
+        try {
+          Files.deleteIfExists(script);
+        } catch (IOException e) {
+          log.warn("Không xóa được tệp SQL tạm sau khi phục hồi: {}", script);
+        }
+      }
+    }
   }
 
   /** Tạo cơ sở dữ liệu rỗng cùng tên cấu hình. */
   public KetQua createDatabase() {
     List<String> lenh = new ArrayList<>();
     lenh.add(createdb.toString());
+    lenh.add("-w");
     lenh.add("-h");
     lenh.add(host);
     lenh.add("-p");
     lenh.add(Integer.toString(port));
     lenh.add("-U");
     lenh.add(user);
+    lenh.add("--");
     lenh.add(database);
-    return chay(lenh, TIMEOUT_NGAN);
+    return chay(lenh, TIMEOUT_NGAN, true);
   }
 
   /** Liệt kê nội dung tệp sao lưu để kiểm tra tính hợp lệ. */
@@ -124,8 +162,9 @@ public class PgCommandExecutor {
     List<String> lenh = new ArrayList<>();
     lenh.add(pgRestore.toString());
     lenh.add("--list");
+    lenh.add("--");
     lenh.add(Objects.requireNonNull(dump, "dump").toString());
-    return chay(lenh, TIMEOUT_NGAN);
+    return chay(lenh, TIMEOUT_NGAN, false);
   }
 
   /** Đọc phiên bản của {@code pg_dump}. */
@@ -133,13 +172,14 @@ public class PgCommandExecutor {
     List<String> lenh = new ArrayList<>();
     lenh.add(pgDump.toString());
     lenh.add("--version");
-    return chay(lenh, TIMEOUT_NGAN);
+    return chay(lenh, TIMEOUT_NGAN, false);
   }
 
   /** Danh sách tham số của lệnh sao lưu; tách riêng để kiểm thử không cần chạy tiến trình thật. */
   List<String> lenhDump(Path output) {
     List<String> lenh = new ArrayList<>();
     lenh.add(pgDump.toString());
+    lenh.add("-w");
     lenh.add("-Fc");
     lenh.add("--no-owner");
     lenh.add("--no-privileges");
@@ -158,23 +198,21 @@ public class PgCommandExecutor {
 
   /** Danh sách tham số của lệnh phục hồi; tách riêng để kiểm thử không cần chạy tiến trình thật. */
   List<String> lenhRestore(Path dump) {
-    List<String> lenh = new ArrayList<>();
-    lenh.add(pgRestore.toString());
-    lenh.add("--clean");
-    lenh.add("--if-exists");
-    lenh.add("--no-owner");
-    lenh.add("--no-privileges");
-    lenh.add("--single-transaction");
-    lenh.add("-h");
-    lenh.add(host);
-    lenh.add("-p");
-    lenh.add(Integer.toString(port));
-    lenh.add("-U");
-    lenh.add(user);
-    lenh.add("-d");
-    lenh.add(database);
-    lenh.add(Objects.requireNonNull(dump, "dump").toString());
+    List<String> lenh = lenhRestoreCleanDb(dump);
+    lenh.addAll(2, List.of("--clean", "--if-exists"));
     return lenh;
+  }
+
+  List<String> lenhRestoreCleanDb(Path dump) {
+    List<String> lenh = new ArrayList<>(List.of(pgRestore.toString(), "-w",
+        "--no-owner", "--no-privileges", "--single-transaction"));
+    themKetNoi(lenh);
+    lenh.addAll(List.of("--", Objects.requireNonNull(dump, "dump").toString()));
+    return lenh;
+  }
+
+  private void themKetNoi(List<String> lenh) {
+    lenh.addAll(List.of("-h", host, "-p", Integer.toString(port), "-U", user, "-d", database));
   }
 
   /**
@@ -183,17 +221,27 @@ public class PgCommandExecutor {
    * <p>Đầu ra được đọc trên luồng riêng để tiến trình không bị chặn khi bộ đệm đầy. Khi quá thời
    * gian chờ, tiến trình bị hủy cưỡng bức và kết quả có cờ {@code timeout}.
    */
-  private KetQua chay(List<String> lenh, Duration timeout) {
+  private KetQua chay(List<String> lenh, Duration timeout, boolean canMatKhau) {
     Objects.requireNonNull(lenh, "lenh");
     Objects.requireNonNull(timeout, "timeout");
     ProcessBuilder pb = new ProcessBuilder(lenh);
-    pb.environment().put("PGPASSWORD", password);
+    if (canMatKhau && !password.isEmpty()) {
+      pb.environment().put("PGPASSWORD", password);
+    } else {
+      pb.environment().remove("PGPASSWORD");
+    }
+    pb.environment().put("LC_ALL", "C");
     pb.redirectErrorStream(true);
     log.debug("Chạy lệnh PostgreSQL: {}", String.join(" ", lenh));
 
     Process tienTrinh;
     try {
       tienTrinh = pb.start();
+      try {
+        tienTrinh.getOutputStream().close();
+      } catch (IOException ignored) {
+        // Đóng stdin để tiến trình không treo nếu có lời nhắc tương tác.
+      }
     } catch (IOException e) {
       log.error("Không thể chạy {}: {}", lenh.get(0), e.getMessage());
       return new KetQua(-1,
@@ -328,7 +376,7 @@ public class PgCommandExecutor {
   private static int parsePort(String giaTri, int macDinh) {
     try {
       int cong = Integer.parseInt(giaTri.trim());
-      return cong > 0 ? cong : macDinh;
+      return cong > 0 && cong <= 65535 ? cong : macDinh;
     } catch (NumberFormatException e) {
       log.warn("Cổng cơ sở dữ liệu không hợp lệ '{}'; dùng {}", giaTri, macDinh);
       return macDinh;

@@ -61,7 +61,7 @@ public final class IncidentDialog extends ModalDialog {
 
   private final DtaqButton restoreBtn = DtaqButton.dangerSoft("Phục hồi bản này");
   private final DtaqButton chonKhacBtn = DtaqButton.secondary("Chọn bản khác");
-  private final DtaqButton boQuaBtn = DtaqButton.secondary("Bỏ qua — dữ liệu hợp lệ");
+  private final DtaqButton boQuaBtn = DtaqButton.secondary("Bỏ qua (dữ liệu bình thường)");
   private final DtaqButton deSauBtn = DtaqButton.secondary("Để sau");
 
   private BackupRecord banSaoLuu;
@@ -223,7 +223,7 @@ public final class IncidentDialog extends ModalDialog {
   private void boQuaSuCo() {
     dispose();
     ConfirmDialog.confirm(parent, "Bỏ qua sự cố",
-        "Baseline sẽ được cập nhật theo số liệu hiện tại và sao lưu tự động chạy lại. Tiếp tục?",
+        "Hệ thống sẽ cập nhật mốc đối chiếu theo dữ liệu hiện tại và bật lại sao lưu tự động. Tiếp tục?",
         "Bỏ qua", () -> chayBoQua(parent));
   }
 
@@ -234,8 +234,8 @@ public final class IncidentDialog extends ModalDialog {
    * @param parent cửa sổ cha cho hộp thoại tiến trình và thông báo; có thể {@code null}
    */
   private void chayBoQua(Frame parent) {
-    ProgressDialog progress = new ProgressDialog(parent, "Đang cập nhật baseline");
-    progress.setStage("Đang kiểm tra lại dữ liệu và cập nhật baseline...");
+    ProgressDialog progress = new ProgressDialog(parent, "Đang cập nhật mốc đối chiếu");
+    progress.setStage("Đang kiểm tra lại dữ liệu và cập nhật mốc đối chiếu...");
 
     new SwingWorker<Void, Void>() {
       @Override
@@ -249,8 +249,8 @@ public final class IncidentDialog extends ModalDialog {
         progress.finish();
         try {
           get();
-          Toast.success(parent, "Đã bỏ qua và cập nhật baseline");
-          NotificationService.thongBao("Sự cố dữ liệu", "Đã bỏ qua và cập nhật baseline");
+          Toast.success(parent, "Đã bỏ qua và cập nhật mốc dữ liệu");
+          NotificationService.thongBao("Sự cố dữ liệu", "Đã bỏ qua và cập nhật mốc dữ liệu");
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
           Toast.error(parent, DISMISS_ERROR);
@@ -330,7 +330,7 @@ public final class IncidentDialog extends ModalDialog {
 
   private static String phuDe(HealthIncident incident) {
     if (incident != null && incident.severity() == HealthIncident.Severity.CRITICAL) {
-      return "Dữ liệu nghiêm trọng — cần Quản lý xử lý";
+      return "Dữ liệu có sự cố nghiêm trọng, cần Quản lý xử lý";
     }
     return "Cần Quản lý xem xét";
   }

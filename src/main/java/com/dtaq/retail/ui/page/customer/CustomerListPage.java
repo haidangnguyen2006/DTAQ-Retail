@@ -17,22 +17,19 @@ import com.dtaq.retail.ui.component.table.RowAction;
 import com.dtaq.retail.ui.format.PhoneFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.awt.Frame;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
-import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
 import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
@@ -56,7 +53,7 @@ public class CustomerListPage implements Page {
 
   private static final Logger log = LoggerFactory.getLogger(CustomerListPage.class);
 
-  private static final String NOT_CONNECTED_TIP = "Chức năng đang được kết nối dữ liệu";
+  private static final String NOT_CONNECTED_TIP = "Tính năng tạm thời chưa khả dụng";
   private static final String LOAD_ERROR = "Không thể tải danh sách khách hàng. Vui lòng thử lại";
 
   public record CustomerRow(
@@ -101,6 +98,7 @@ public class CustomerListPage implements Page {
     view.setBackground(DtaqColors.BG_APP);
 
     PageHeader header = new PageHeader("Quản lý khách hàng", null);
+    addCustomerBtn.setShortcutKey("F4");
     addCustomerBtn.addActionListener(e -> openAddDialog());
     header.setTrailing(addCustomerBtn);
     view.add(header, "growx, wrap");
@@ -235,11 +233,8 @@ public class CustomerListPage implements Page {
     filterRow.setOpaque(false);
 
     searchField.getTextField().addActionListener(e -> triggerSearch());
-    searchField.getTextField().registerKeyboardAction(e -> {
-      searchField.setText("");
-      triggerSearch();
-    }, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_FOCUSED);
-    searchField.getTextField().setToolTipText("Gõ từ khóa rồi nhấn Enter hoặc bấm Tìm kiếm • Esc để xóa");
+    Shortcuts.bindClearOnEscape(searchField.getTextField(), this::triggerSearch);
+    searchField.getTextField().setToolTipText("Gõ từ khóa rồi nhấn Enter hoặc bấm Tìm kiếm (F2 · Esc để xóa)");
     filterRow.add(searchField.getInputComponent(), "growx, aligny center");
 
     searchButton.addActionListener(e -> triggerSearch());
@@ -406,19 +401,14 @@ public class CustomerListPage implements Page {
 
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "focusSearch");
-    actionMap.put("focusSearch", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        searchField.getTextField().requestFocusInWindow();
-      }
-    });
-
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0), "openAddCustomer");
-    actionMap.put("openAddCustomer", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        openAddDialog();
+    Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "openAddCustomer", addCustomerBtn);
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshCustomers", () -> {
+      if (controller != null) {
+        daTimKiem = true;
+        taiLai(currentPage);
+      } else {
+        triggerSearch();
       }
     });
   }

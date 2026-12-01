@@ -2,6 +2,7 @@ package com.dtaq.retail.ui.page.report;
 
 import com.dtaq.retail.controller.ThongKeSanPhamController;
 import com.dtaq.retail.dao.ThongKeSanPhamDao;
+import com.dtaq.retail.ui.component.ExcelFileChoosers;
 import com.dtaq.retail.ui.component.Pagination;
 import com.dtaq.retail.ui.component.PagedLoader;
 import com.dtaq.retail.ui.component.BarChartPanel;
@@ -22,6 +23,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
@@ -36,6 +38,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
@@ -43,7 +47,6 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTable;
 import javax.swing.SwingWorker;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 import net.miginfocom.swing.MigLayout;
 
@@ -59,13 +62,27 @@ public final class SalesByProductPage implements Page {
 
   private final JPanel view;
   private final ThongKeSanPhamController controller;
-  private final KpiCard kpiUnits = new KpiCard("Tổng số lượng bán", "—", "Đã trừ hàng trả").withIcon("shopping-cart", com.dtaq.retail.ui.theme.DtaqColors.CHART_1);
+  private final KpiCard kpiUnits = new KpiCard("Số lượng bán ròng", "—", "Đã trừ hàng trả").withIcon("shopping-cart", com.dtaq.retail.ui.theme.DtaqColors.CHART_1);
   private final KpiCard kpiRevenue = new KpiCard("Doanh số sau điều chỉnh", "—", "Tổng tiền trước thuế").withIcon("banknote", com.dtaq.retail.ui.theme.DtaqColors.CHART_3);
   private final KpiCard kpiReturned = new KpiCard("Tổng số lượng trả", "—", "Hàng hoàn tất").withIcon("corner-down-left", com.dtaq.retail.ui.theme.DtaqColors.CHART_2);
   private final DtaqButton exportBtn = DtaqButton.secondary("Xuất Excel", "download");
-  private final DefaultTableModel tableModel = DataTable.readOnlyModel(new String[] {
+  private final DefaultTableModel tableModel = new DefaultTableModel(new String[] {
       "Mã dòng SP", "Tên dòng sản phẩm", "Danh mục", "SL bán",
-      "Tiền trước thuế", "SL trả", "Doanh số sau điều chỉnh", "Khuyến nghị nhập kho"});
+      "Tiền trước thuế", "SL trả", "Doanh số sau điều chỉnh", "Khuyến nghị nhập kho"}, 0) {
+    @Override
+    public boolean isCellEditable(int row, int column) {
+      return false;
+    }
+
+    @Override
+    public Class<?> getColumnClass(int column) {
+      return switch (column) {
+        case 3, 5 -> Long.class;
+        case 4, 6 -> BigDecimal.class;
+        default -> String.class;
+      };
+    }
+  };
   private final Pagination trangPagination = new Pagination();
   private final PagedLoader<ThongKeSanPhamDao.DongThongKe> trang =
       new PagedLoader<>(trangPagination, 20, "dòng sản phẩm", this::veTrang);
@@ -89,8 +106,7 @@ public final class SalesByProductPage implements Page {
         "[]" + DtaqSpacing.SECTION_GAP + "[]" + DtaqSpacing.SECTION_GAP + "[]" + DtaqSpacing.SECTION_GAP + "[]" + DtaqSpacing.SECTION_GAP + "[grow]"));
     view.setBackground(DtaqColors.BG_APP);
 
-    PageHeader header = new PageHeader(REPORT_TITLE,
-        "Doanh số các dòng sản phẩm trong kỳ được tổng hợp từ hóa đơn đã thanh toán và phiếu trả hoàn tất.");
+    PageHeader header = new PageHeader(REPORT_TITLE, null);
     header.setTrailing(exportBtn);
     view.add(header, "growx, wrap");
 
@@ -146,6 +162,7 @@ public final class SalesByProductPage implements Page {
 
     filter.setDateRange(DEFAULT_FROM_DATE, DEFAULT_TO_DATE);
     filter.setOnApply(range -> loadReport(range, null));
+    exportBtn.setShortcutKey("Ctrl+E");
     exportBtn.addActionListener(e -> exportReport());
     loadReport(new DateRange(DEFAULT_FROM_DATE, DEFAULT_TO_DATE), null);
   }
@@ -230,9 +247,9 @@ public final class SalesByProductPage implements Page {
           row.tenDongSP(),
           row.tenDanhMuc(),
           row.soLuongBan(),
-          MoneyFormat.format(row.tienTruocThue()),
+          row.tienTruocThue(),
           row.soLuongTra(),
-          MoneyFormat.format(row.doanhSoSauDieuChinh()),
+          row.doanhSoSauDieuChinh(),
           recommendationBadge(row.soLuongTon(), row.soLuongBan(), row.soLuongTra(), row.doanhSoSauDieuChinh(), currentRange)
       });
     }
@@ -273,7 +290,7 @@ public final class SalesByProductPage implements Page {
       tongDoanhSo += row.doanhSoSauDieuChinh().longValue();
     }
 
-    kpiUnits.setValue(String.valueOf(tongSoLuongBan));
+    kpiUnits.setValue(String.valueOf(tongSoLuongBan - tongSoLuongTra));
     kpiRevenue.setValue(MoneyFormat.format(tongDoanhSo));
     kpiReturned.setValue(String.valueOf(tongSoLuongTra));
 
@@ -305,6 +322,9 @@ public final class SalesByProductPage implements Page {
   }
 
   static String recommendationBadge(int soLuongTon, long soLuongBan, long soLuongTra, BigDecimal doanhSoSauDieuChinh, DateRange currentRange) {
+    if (soLuongTon <= 0 && soLuongBan <= 0) {
+      return "Chưa có phát sinh / Hết hàng";
+    }
     long days = Math.max(1L, ChronoUnit.DAYS.between(currentRange.tuNgay(), currentRange.denNgay()) + 1);
     double avgDailyQty = soLuongBan / (double) days;
     double doi = avgDailyQty > 0 ? (double) soLuongTon / avgDailyQty : 9999.0;
@@ -426,20 +446,20 @@ public final class SalesByProductPage implements Page {
     if (rows.isEmpty()) {
       return;
     }
-    JFileChooser chooser = new JFileChooser();
-    chooser.setDialogTitle("Xuất báo cáo doanh số theo sản phẩm");
-    chooser.setFileFilter(new FileNameExtensionFilter("Excel Workbook (*.xlsx)", "xlsx"));
+    JFileChooser chooser = ExcelFileChoosers.taoHopThoaiXuat(
+        "Xuất báo cáo doanh số theo sản phẩm", null);
     if (chooser.showSaveDialog(view) != JFileChooser.APPROVE_OPTION) {
       return;
     }
     File selected = chooser.getSelectedFile();
     File target = selected.getName().toLowerCase().endsWith(".xlsx")
         ? selected : new File(selected.getParentFile(), selected.getName() + ".xlsx");
+    List<ThongKeSanPhamDao.DongThongKe> snapshot = List.copyOf(rows);
     exportBtn.setEnabled(false);
     new SwingWorker<ThongKeSanPhamController.KetQua<Void>, Void>() {
       @Override
       protected ThongKeSanPhamController.KetQua<Void> doInBackground() {
-        return controller.xuatExcel(target, rows);
+        return controller.xuatExcel(target, snapshot);
       }
 
       @Override
@@ -469,6 +489,12 @@ public final class SalesByProductPage implements Page {
         }
       }
     }.execute();
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshSalesByProduct", filter::apply);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.EXPORT, "exportSalesByProduct", exportBtn);
   }
 
   @Override

@@ -13,13 +13,18 @@ import com.dtaq.retail.util.DateRange;
 import com.dtaq.retail.util.ExcelExporter;
 import java.io.File;
 import java.math.BigDecimal;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /** Điều phối thống kê doanh thu UC017 từ snapshot hóa đơn và phiếu trả. */
@@ -47,7 +52,7 @@ public final class ThongKeDoanhThuController {
     List<BarChartPanel.BarPoint> cot = taoBieuDo(ky, nhomThoiGian, tatCa);
     Map<String, BigDecimal> theoDong = tatCa.stream().collect(Collectors.groupingBy(
         DongDoanhThu::maDongSP, LinkedHashMap::new,
-        Collectors.mapping(r -> r.truocThue().add(r.thue()),
+        Collectors.mapping(DongDoanhThu::truocThue,
             Collectors.reducing(BigDecimal.ZERO, BigDecimal::add))));
     Map<String, String> tenDong = new LinkedHashMap<>();
     tatCa.forEach(r -> tenDong.putIfAbsent(r.maDongSP(), r.tenDongSP()));
@@ -61,12 +66,16 @@ public final class ThongKeDoanhThuController {
     List<DonutChartPanel.DonutSlice> donut = new ArrayList<>();
     for (int i = 0; i < top.size(); i++) {
       donut.add(new DonutChartPanel.DonutSlice(
-          tenDong.get(top.get(i).getKey()), top.get(i).getValue().longValue(), mau[i]));
+          tenDong.get(top.get(i).getKey()), top.get(i).getValue().longValueExact(), mau[i]));
     }
     long soHoaDon = hoaDonDao.findDaThanhToanTrongKy(ky.tuNgay(), ky.denNgay()).size();
-    RevenueSummary kpi = new RevenueSummary(truocThue.add(thue).longValue(), truocThue.longValue(), thue.longValue(),
+    RevenueSummary kpi = new RevenueSummary(truocThue.add(thue).longValueExact(),
+        truocThue.longValueExact(), thue.longValueExact(),
         Math.toIntExact(soHoaDon), maPhieu.size(), null, null);
-    List<DongDoanhThu> dongExcel = List.copyOf(tatCa);
+    List<DongDoanhThu> dongExcel = tatCa.stream()
+        .filter(r -> r.maPhieu() == null || !r.maPhieu().startsWith("PD-")
+            || r.truocThue().signum() != 0 || r.thue().signum() != 0)
+        .toList();
     return new BaoCao(kpi, cot, donut, dongExcel);
   }
 
@@ -75,17 +84,29 @@ public final class ThongKeDoanhThuController {
   }
 
   private static List<BarChartPanel.BarPoint> taoBieuDo(DateRange ky, int nhom, List<DongDoanhThu> rows) {
-    Map<LocalDate, BigDecimal> theoNgay = rows.stream().collect(Collectors.groupingBy(
-        DongDoanhThu::ngay, Collectors.mapping(r -> r.truocThue().add(r.thue()),
-            Collectors.reducing(BigDecimal.ZERO, BigDecimal::add))));
-    Map<LocalDate, BigDecimal> gop = new LinkedHashMap<>();
-    for (LocalDate d = ky.tuNgay(); !d.isAfter(ky.denNgay()); d = d.plusDays(1)) {
-      LocalDate moc = switch (nhom) {
-        case 1 -> d.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
-        case 2 -> d.withDayOfMonth(1);
-        default -> d;
-      };
-      gop.merge(moc, theoNgay.getOrDefault(d, BigDecimal.ZERO), BigDecimal::add);
+    UnaryOperator<LocalDate> mocNhom = switch (nhom) {
+      case 1 -> ngay -> ngay.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+      case 2 -> ngay -> ngay.withDayOfMonth(1);
+      default -> UnaryOperator.identity();
+    };
+    ChronoUnit buoc = switch (nhom) {
+      case 1 -> ChronoUnit.WEEKS;
+      case 2 -> ChronoUnit.MONTHS;
+      default -> ChronoUnit.DAYS;
+    };
+    Map<LocalDate, BigDecimal> gop = new TreeMap<>();
+    // Kỳ dài chỉ hiển thị các mốc có dữ liệu để tránh dựng hàng triệu cột trống.
+    if (!rows.isEmpty() && ChronoUnit.DAYS.between(ky.tuNgay(), ky.denNgay()) <= 3660) {
+      LocalDate cuoi = mocNhom.apply(ky.denNgay());
+      for (LocalDate moc = mocNhom.apply(ky.tuNgay()); ; moc = moc.plus(1, buoc)) {
+        gop.put(moc, BigDecimal.ZERO);
+        if (moc.equals(cuoi)) {
+          break;
+        }
+      }
+    }
+    for (DongDoanhThu r : rows) {
+      gop.merge(mocNhom.apply(r.ngay()), r.truocThue(), BigDecimal::add);
     }
     return gop.entrySet().stream().map(e -> new BarChartPanel.BarPoint(
         nhom == 2 ? String.format("%02d/%d", e.getKey().getMonthValue(), e.getKey().getYear())
@@ -96,12 +117,15 @@ public final class ThongKeDoanhThuController {
   public void xuatExcel(File tep, BaoCao baoCao) {
     yeuCauQuanLy();
     if (tep == null || baoCao == null) throw new IllegalArgumentException("Dữ liệu xuất Excel không hợp lệ");
-    List<Object[]> rows = baoCao.dongExcel().stream().map(r -> new Object[] {r.ngay(), r.maDongSP(), r.truocThue(), r.thue(), r.truocThue().add(r.thue())}).toList();
+    List<Object[]> rows = baoCao.dongExcel().stream().map(r -> new Object[] {r.ngay(), r.tenDongSP(), r.truocThue(), r.thue(), r.truocThue().add(r.thue())}).toList();
     ExcelExporter.export(tep, "Thống kê doanh thu", COT_EXCEL, rows);
   }
 
   private static void yeuCauQuanLy() {
-    boolean laQuanLy = CurrentSession.get().map(n -> n.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY).orElse(false);
+    boolean laQuanLy = CurrentSession.get()
+        .filter(n -> n.trangThaiHoatDong())
+        .map(n -> n.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
+        .orElse(false);
     if (!laQuanLy) throw new SecurityException("Chỉ Quản lý được xem thống kê doanh thu");
   }
 

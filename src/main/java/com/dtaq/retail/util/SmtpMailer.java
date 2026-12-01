@@ -31,9 +31,16 @@ public class SmtpMailer implements Mailer {
     properties.put("mail.smtp.host", MailConfig.host());
     properties.put("mail.smtp.port", Integer.toString(MailConfig.port()));
     properties.put("mail.smtp.auth", "true");
-    properties.put("mail.smtp.starttls.enable", Boolean.toString(MailConfig.startTls()));
-    properties.put("mail.smtp.connectiontimeout", Integer.toString(MailConfig.timeoutMs()));
-    properties.put("mail.smtp.timeout", Integer.toString(MailConfig.timeoutMs()));
+    boolean startTls = MailConfig.startTls();
+    properties.put("mail.smtp.starttls.enable", Boolean.toString(startTls));
+    if (startTls) {
+      properties.put("mail.smtp.starttls.required", "true");
+      properties.put("mail.smtp.ssl.checkserveridentity", "true");
+    }
+    String timeout = Integer.toString(MailConfig.timeoutMs());
+    properties.put("mail.smtp.connectiontimeout", timeout);
+    properties.put("mail.smtp.timeout", timeout);
+    properties.put("mail.smtp.writetimeout", timeout);
 
     Session session = Session.getInstance(properties, new Authenticator() {
       @Override

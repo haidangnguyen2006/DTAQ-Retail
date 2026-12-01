@@ -15,11 +15,14 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.page.home.ApprovalDecisionDialog;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingWorker;
@@ -72,13 +75,13 @@ public class ReturnApprovalsPage implements Page {
 
     PageHeader header = new PageHeader(
         "Phê duyệt yêu cầu đổi trả",
-        "Kiểm tra phiếu đổi/trả vượt hạn mức trước khi nhân viên hoàn tất giao dịch.");
+        null);
     view.add(header, "growx, wrap");
 
     dataTable.setCodeColumn(0);
     dataTable.setCodeColumn(2);
     dataTable.setMoneyColumn(5);
-    dataTable.setColumnWidths(120, 90, 130, 170, 120, 140, 150, 240, 110, 180);
+    dataTable.setColumnWidths(120, 75, 120, 130, 100, 110, 115, 140, 90, 160);
     dataTable.setActionColumn(9,
         RowAction.primary("Phê duyệt", row -> moQuyetDinh(true, row)),
         RowAction.danger("Từ chối", row -> moQuyetDinh(false, row)));
@@ -119,6 +122,11 @@ public class ReturnApprovalsPage implements Page {
   @Override
   public boolean scrollable() {
     return false;
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshApprovals", this::taiDanhSach);
   }
 
   @Override

@@ -65,18 +65,22 @@ public class HealthMonitor implements AutoCloseable {
       log.info("Bỏ qua kiểm tra sức khỏe vì hệ thống đang bận");
       return;
     }
+    boolean daGiuKhoa = false;
     try {
       if (!MaintenanceLock.tryAcquire(CHO_KHOA)) {
         log.info("Bỏ qua kiểm tra sức khỏe vì không giành được khóa bảo trì");
         return;
       }
+      daGiuKhoa = true;
       coordinator.xuLy(checker.kiemTra());
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     } catch (RuntimeException e) {
       log.warn("Kiểm tra sức khỏe thất bại: {}", e.getMessage(), e);
     } finally {
-      MaintenanceLock.release();
+      if (daGiuKhoa) {
+        MaintenanceLock.release();
+      }
     }
   }
 

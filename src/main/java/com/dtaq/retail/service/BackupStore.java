@@ -239,12 +239,24 @@ public class BackupStore {
    */
   public void xoaBanGhi(BackupRecord banGhi) {
     Objects.requireNonNull(banGhi, "banGhi");
-    xoaTep(banGhi.filePath());
-    xoaTep(BackupManifest.metaPathFor(banGhi.filePath()));
+    Path goc = thuMuc.toAbsolutePath().normalize();
+    Path dump = banGhi.filePath().toAbsolutePath().normalize();
+    if (!Objects.equals(dump.getParent(), goc)) {
+      log.warn("Từ chối xóa tệp ngoài thư mục sao lưu: {}", dump);
+      return;
+    }
+    xoaTep(dump);
+    Path meta = BackupManifest.metaPathFor(dump).toAbsolutePath().normalize();
+    if (Objects.equals(meta.getParent(), goc)) {
+      xoaTep(meta);
+    }
   }
 
   private static Optional<BackupRecord> moiNhatThanhCong(List<BackupRecord> danhSach) {
-    return danhSach.stream().filter(BackupRecord::thanhCong).findFirst();
+    return danhSach.stream()
+        .filter(BackupRecord::thanhCong)
+        .filter(banGhi -> banGhi.loai() != LoaiSaoLuu.SAFETY)
+        .findFirst();
   }
 
   private static BackupRecord banGhiThieuMeta(Path dump, String thongBao) {

@@ -60,6 +60,7 @@ public class BarChartPanel extends JPanel {
 
   public void setData(List<BarPoint> newPoints) {
     points.clear();
+    barBounds.clear();
     if (newPoints != null) {
       points.addAll(newPoints);
     }
@@ -109,7 +110,8 @@ public class BarChartPanel extends JPanel {
 
   @Override
   public String getToolTipText(MouseEvent event) {
-    for (int i = 0; i < barBounds.size(); i++) {
+    int limit = Math.min(barBounds.size(), points.size());
+    for (int i = 0; i < limit; i++) {
       if (barBounds.get(i).contains(event.getPoint())) {
         BarPoint p = points.get(i);
         return p.label() + ": " + formatValue(p.valueMillions()) + " " + valueSuffix;

@@ -61,7 +61,7 @@ public final class KhachHangGiaoDichDaoImpl implements KhachHangGiaoDichDao {
           + " ORDER BY c.\"soSerial\"";
 
   private static final String SELECT_CHI_TIET_PHIEU_DOI =
-      "SELECT c.\"soSerial\", dsp.\"tenDongSP\", c.\"lyDoDoi\" AS \"lyDo\", NULL AS \"tinhTrangHangTra\","
+      "SELECT c.\"soSerial\", dsp.\"tenDongSP\", c.\"lyDoDoi\" AS \"lyDo\", c.\"tinhTrangHangTra\","
           + " c.\"chiTietSanPhamDoi\" AS \"serialThayThe\""
           + " FROM \"ChiTietPhieuDoi\" c"
           + " JOIN \"ChiTietHoaDon\" ct ON ct.\"maHD\" = c.\"maHD\" AND ct.\"soSerial\" = c.\"soSerial\""

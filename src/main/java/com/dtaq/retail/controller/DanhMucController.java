@@ -7,7 +7,6 @@ import com.dtaq.retail.session.CurrentSession;
 import com.dtaq.retail.util.MaGenerator;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -42,12 +41,7 @@ public final class DanhMucController {
    * @return danh sách danh mục, không bao giờ {@code null}
    */
   public List<DanhMucSanPham> layDanhSach() {
-    try {
-      return danhMucDao.findAll();
-    } catch (DataAccessException e) {
-      log.error("Lỗi khi tải danh sách danh mục sản phẩm", e);
-      return Collections.emptyList();
-    }
+    return danhMucDao.findAll();
   }
 
   /**
@@ -103,10 +97,18 @@ public final class DanhMucController {
         conn.commit();
         return KetQua.thanhCong(danhMuc, "Thêm danh mục sản phẩm thành công");
       } catch (RuntimeException | SQLException e) {
-        conn.rollback();
+        try {
+          conn.rollback();
+        } catch (SQLException rollbackEx) {
+          e.addSuppressed(rollbackEx);
+        }
         throw e;
       } finally {
-        conn.setAutoCommit(true);
+        try {
+          conn.setAutoCommit(true);
+        } catch (SQLException ignored) {
+          // Kết nối đóng ngay sau đây.
+        }
       }
     } catch (SQLException e) {
       log.error("Lỗi khi lưu danh mục mới", e);
@@ -116,7 +118,7 @@ public final class DanhMucController {
       if (laLoiTrungLap(e)) {
         return KetQua.loi("Mã hoặc tên danh mục đã tồn tại trong hệ thống");
       }
-      return KetQua.loi(e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể thêm danh mục sản phẩm"));
     }
   }
 
@@ -158,7 +160,7 @@ public final class DanhMucController {
       if (laLoiTrungLap(e)) {
         return KetQua.loi("Tên danh mục đã trùng với một danh mục khác trong hệ thống");
       }
-      return KetQua.loi(e.getMessage());
+      return KetQua.loi("Không thể cập nhật danh mục sản phẩm");
     }
   }
 
@@ -184,7 +186,7 @@ public final class DanhMucController {
       return KetQua.thanhCong(null, "Xóa danh mục sản phẩm thành công");
     } catch (DataAccessException e) {
       log.error("Lỗi khi xóa danh mục: {}", maChuanHoa, e);
-      return KetQua.loi(e.getMessage());
+      return KetQua.loi("Không thể xóa danh mục sản phẩm");
     }
   }
 

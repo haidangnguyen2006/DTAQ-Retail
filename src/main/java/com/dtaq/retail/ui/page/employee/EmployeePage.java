@@ -20,21 +20,18 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.PhoneFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Supplier;
-import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
 import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
@@ -95,13 +92,13 @@ public final class EmployeePage implements Page {
     view.setBackground(DtaqColors.BG_APP);
 
     PageHeader header = new PageHeader("Quản lý nhân viên", null);
-    
+    addEmployeeBtn.setShortcutKey("F4");
     addEmployeeBtn.addActionListener(e -> openAddDialog());
     header.setTrailing(addEmployeeBtn);
     view.add(header, "growx, wrap");
 
     dataTable.setCodeColumn(0);
-    dataTable.setColumnWidths(150, 170, 115, 160, 100, 95, 140, 135, 165);
+    dataTable.setColumnWidths(145, 130, 105, 130, 90, 95, 115, 105, 155);
     dataTable.setActionColumn(8,
         RowAction.secondary("Sửa", this::openEditDialog),
         RowAction.secondary("Khóa / Mở", this::confirmToggle));
@@ -128,13 +125,10 @@ public final class EmployeePage implements Page {
   private JPanel buildFilterRow() {
     JPanel filterRow = new JPanel(new MigLayout("fillx, insets 0", "[grow]12[]16[]", "[]"));
     filterRow.setOpaque(false);
-    searchField.getTextField().setToolTipText("Gõ từ khóa rồi nhấn Enter hoặc bấm Tìm kiếm • Esc để xóa");
+    searchField.getTextField().setToolTipText("Gõ từ khóa rồi nhấn Enter hoặc bấm Tìm kiếm (F2 · Esc để xóa)");
     searchField.getTextField().addActionListener(e -> timKiem());
     searchButton.addActionListener(e -> timKiem());
-    searchField.getTextField().registerKeyboardAction(e -> {
-      searchField.setText("");
-      loadEmployees();
-    }, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_FOCUSED);
+    Shortcuts.bindClearOnEscape(searchField.getTextField(), this::loadEmployees);
     filterRow.add(searchField.getInputComponent(), "growx, aligny center");
     filterRow.add(searchButton, "aligny center");
     filterRow.add(filter, "aligny center");
@@ -313,19 +307,11 @@ public final class EmployeePage implements Page {
 
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "focusEmployeeSearch");
-    actionMap.put("focusEmployeeSearch", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        searchField.getTextField().requestFocusInWindow();
-      }
-    });
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0), "openAddEmployee");
-    actionMap.put("openAddEmployee", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        openAddDialog();
-      }
+    Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "openAddEmployee", addEmployeeBtn);
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshEmployees", () -> {
+      daTimKiem = true;
+      loadEmployees(true);
     });
   }
 

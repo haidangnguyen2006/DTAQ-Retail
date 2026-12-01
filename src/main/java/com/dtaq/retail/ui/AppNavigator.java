@@ -85,11 +85,13 @@ import com.dtaq.retail.ui.shell.NavigationModel;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
 import com.dtaq.retail.ui.shell.PlaceholderPage;
+import com.dtaq.retail.ui.component.Toast;
 import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.util.Mailer;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -187,15 +189,29 @@ public final class AppNavigator {
     shell.setVisible(true);
 
     if (nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY) {
-      SwingUtilities.invokeLater(() -> {
-        try {
-          IncidentController incidentController = IncidentController.macDinh(dataSource);
-          incidentController.suCoDangCho().ifPresent(i ->
-              new IncidentDialog(shell, incidentController, i, shell::showPage).setVisible(true));
-        } catch (RuntimeException e) {
-          log.warn("Không hiển thị được sự cố dữ liệu: {}", e.getMessage());
+      IncidentController incidentController = IncidentController.macDinh(dataSource);
+      new SwingWorker<java.util.Optional<com.dtaq.retail.entity.HealthIncident>, Void>() {
+        @Override
+        protected java.util.Optional<com.dtaq.retail.entity.HealthIncident> doInBackground() {
+          return incidentController.suCoDangCho();
         }
-      });
+
+        @Override
+        protected void done() {
+          if (!shell.isDisplayable()) {
+            return;
+          }
+          try {
+            get().ifPresent(i ->
+                new IncidentDialog(shell, incidentController, i, shell::showPage).setVisible(true));
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          } catch (ExecutionException | RuntimeException e) {
+            Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+            log.warn("Không hiển thị được sự cố dữ liệu: {}", cause.getMessage());
+          }
+        }
+      }.execute();
     }
   }
 
@@ -311,16 +327,21 @@ public final class AppNavigator {
       String maPhieu,
       boolean duyet,
       String yKien) {
-    new SwingWorker<Boolean, Void>() {
+    new SwingWorker<PheDuyetDoiTraController.KetQua, Void>() {
       @Override
-      protected Boolean doInBackground() {
-        return pheDuyet.quyetDinh(maPhieu, duyet, yKien).thanhCong();
+      protected PheDuyetDoiTraController.KetQua doInBackground() {
+        return pheDuyet.quyetDinh(maPhieu, duyet, yKien);
       }
 
       @Override
       protected void done() {
         try {
-          get();
+          PheDuyetDoiTraController.KetQua ketQua = get();
+          if (ketQua.thanhCong()) {
+            Toast.success(managerHome.view(), ketQua.thongBao());
+          } else {
+            Toast.error(managerHome.view(), ketQua.thongBao());
+          }
           taiTrangChuQuanLy(pheDuyet, trangChuDao, managerHome);
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
@@ -356,7 +377,7 @@ public final class AppNavigator {
   private static void taiTrangChuQuanLy(
       PheDuyetDoiTraController pheDuyet, TrangChuDao trangChuDao, ManagerHomePage managerHome) {
     managerHome.showLoading();
-    LocalDate homNay = LocalDate.now();
+    LocalDate homNay = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 
     new SwingWorker<TrangChuQuanLy, Void>() {
       @Override
@@ -449,7 +470,7 @@ public final class AppNavigator {
   private static void taiTrangChuBanHang(
       TrangChuDao trangChuDao, String maNV, SalesHomePage salesHome) {
     salesHome.showLoading();
-    LocalDate homNay = LocalDate.now();
+    LocalDate homNay = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 
     new SwingWorker<SalesHomePage.SalesHomeData, Void>() {
       @Override

@@ -53,15 +53,14 @@ public class KyBaoCaoFilter extends JPanel {
   }
 
   private static MigLayout boCuc() {
-    return new MigLayout("fillx, insets 0", "[grow,fill]16[grow,fill]16[]", "[top]");
+    return new MigLayout("fillx, insets 0", "[0:pref,grow,fill]16[0:pref,grow,fill]16[]", "[bottom]");
   }
 
   private void dungGiaoDien() {
     add(tuNgayPicker.field(), "growx");
     add(denNgayPicker.field(), "growx");
-    // Bọc nút trong FormField nhãn trống: cùng cấu trúc nhãn – ô – dòng thông báo với hai ô ngày
-    // nên nút thẳng hàng với ô nhập, không bị dòng thông báo dành sẵn đẩy lệch xuống.
-    add(new FormField(" ", apDungButton));
+    // Căn nút thẳng hàng ô nhập mà không bọc trong FormField (FormField ép minimumSize.width = 0 làm cắt chữ nút).
+    add(apDungButton, "gapbottom " + com.dtaq.retail.ui.theme.DtaqSpacing.FIELD_MESSAGE_H);
     apDungButton.getAccessibleContext().setAccessibleName("Áp dụng");
     apDungButton.addActionListener(e -> apply());
   }

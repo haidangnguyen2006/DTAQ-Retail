@@ -23,6 +23,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -70,12 +71,7 @@ public final class KhuyenMaiController {
    * @return danh sách khuyến mãi, không bao giờ {@code null}
    */
   public List<KhuyenMai> layDanhSach() {
-    try {
-      return khuyenMaiDao.findAll();
-    } catch (DataAccessException e) {
-      log.error("Lỗi khi tải danh sách chương trình khuyến mãi", e);
-      return Collections.emptyList();
-    }
+    return khuyenMaiDao.findAll();
   }
 
   /** Lấy các dòng sản phẩm để chọn bộ lọc và gắn khuyến mãi. */
@@ -239,16 +235,22 @@ public final class KhuyenMaiController {
       return KetQua.loi("Danh sách dòng áp dụng đã thay đổi. Vui lòng xem trước lại.");
     }
     try {
-      if (dangApDung) {
-        for (DongSanPham dong : cacDong) {
-          if (khuyenMaiDao.existsChongLan(dong.maDongSP(), ngayBatDau, ngayKetThuc, null)) {
-            return KetQua.loi("Dòng sản phẩm đã có khuyến mãi trong cùng thời gian: " + dong.maDongSP());
-          }
-        }
-      }
       try (Connection conn = dataSource.getConnection()) {
         conn.setAutoCommit(false);
         try {
+          if (dangApDung) {
+            khuyenMaiDao.khoaDongApDung(conn, cacDong.stream().map(DongSanPham::maDongSP).toList());
+            for (DongSanPham dong : cacDong) {
+              if (khuyenMaiDao.existsChongLan(conn, dong.maDongSP(), ngayBatDau, ngayKetThuc, null)) {
+                try {
+                  conn.rollback();
+                } catch (SQLException ignored) {
+                  // Chưa ghi dữ liệu, giải phóng khóa trước khi trả kết quả lỗi.
+                }
+                return KetQua.loi("Dòng sản phẩm đã có khuyến mãi trong cùng thời gian: " + dong.maDongSP());
+              }
+            }
+          }
           String maKM = MaGenerator.next(conn, "KhuyenMai", "maKM", "KM");
           List<ChiTietKhuyenMai> chiTiet = cacDong.stream()
               .map(dong -> new ChiTietKhuyenMai(maKM, dong)).toList();
@@ -264,11 +266,17 @@ public final class KhuyenMaiController {
             e.addSuppressed(rollbackError);
           }
           throw e;
+        } finally {
+          try {
+            conn.setAutoCommit(true);
+          } catch (SQLException ignored) {
+            // Kết nối đóng ngay sau đây.
+          }
         }
       }
     } catch (DataAccessException e) {
       log.error("Lỗi khi tạo chương trình khuyến mãi", e);
-      return KetQua.loi(e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Thêm khuyến mãi thất bại"));
     } catch (SQLException e) {
       log.error("Lỗi khi tạo chương trình khuyến mãi", e);
       return KetQua.loi("Thêm khuyến mãi thất bại");
@@ -308,7 +316,7 @@ public final class KhuyenMaiController {
     try {
       optHienTai = khuyenMaiDao.findById(maChuanHoa);
     } catch (DataAccessException e) {
-      return KetQua.loi("Lỗi khi tra cứu khuyến mãi: " + e.getMessage());
+      return KetQua.loi("Lỗi khi tra cứu khuyến mãi");
     }
 
     if (optHienTai.isEmpty()) {
@@ -334,7 +342,7 @@ public final class KhuyenMaiController {
     try {
       optDongSP = dongSanPhamDao.findById(maDongChuanHoa);
     } catch (DataAccessException e) {
-      return KetQua.loi("Lỗi hệ thống khi kiểm tra dòng sản phẩm: " + e.getMessage());
+      return KetQua.loi("Lỗi hệ thống khi kiểm tra dòng sản phẩm");
     }
 
     if (optDongSP.isEmpty()) {
@@ -347,7 +355,7 @@ public final class KhuyenMaiController {
           return KetQua.loi("Dòng sản phẩm đã có chương trình khuyến mãi khác đang áp dụng trong cùng khoảng thời gian");
         }
       } catch (DataAccessException e) {
-        return KetQua.loi("Không thể kiểm tra xung đột thời gian khuyến mãi: " + e.getMessage());
+        return KetQua.loi("Không thể kiểm tra xung đột thời gian khuyến mãi");
       }
     }
 
@@ -368,7 +376,7 @@ public final class KhuyenMaiController {
       return KetQua.thanhCong(khuyenMaiCapNhat, "Cập nhật chương trình khuyến mãi thành công");
     } catch (DataAccessException e) {
       log.error("Lỗi khi cập nhật khuyến mãi: {}", maChuanHoa, e);
-      return KetQua.loi("Cập nhật khuyến mãi thất bại: " + e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Cập nhật khuyến mãi thất bại"));
     }
   }
 
@@ -389,7 +397,7 @@ public final class KhuyenMaiController {
     try {
       optKM = khuyenMaiDao.findById(maChuanHoa);
     } catch (DataAccessException e) {
-      return KetQua.loi("Lỗi khi kiểm tra khuyến mãi: " + e.getMessage());
+      return KetQua.loi("Lỗi khi kiểm tra khuyến mãi");
     }
 
     if (optKM.isEmpty()) {
@@ -415,7 +423,7 @@ public final class KhuyenMaiController {
         }
       }
     } catch (DataAccessException e) {
-      return KetQua.loi("Lỗi khi kiểm tra xung đột thời gian: " + e.getMessage());
+      return KetQua.loi("Lỗi khi kiểm tra xung đột thời gian");
     }
 
     try {
@@ -424,7 +432,7 @@ public final class KhuyenMaiController {
       return KetQua.thanhCong(null, "Kích hoạt áp dụng chương trình khuyến mãi thành công");
     } catch (DataAccessException e) {
       log.error("Lỗi khi kích hoạt khuyến mãi: {}", maChuanHoa, e);
-      return KetQua.loi("Kích hoạt khuyến mãi thất bại: " + e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Kích hoạt khuyến mãi thất bại"));
     }
   }
 
@@ -445,7 +453,7 @@ public final class KhuyenMaiController {
     try {
       optKM = khuyenMaiDao.findById(maChuanHoa);
     } catch (DataAccessException e) {
-      return KetQua.loi("Lỗi khi kiểm tra khuyến mãi: " + e.getMessage());
+      return KetQua.loi("Lỗi khi kiểm tra khuyến mãi");
     }
 
     if (optKM.isEmpty()) {
@@ -462,13 +470,14 @@ public final class KhuyenMaiController {
       return KetQua.thanhCong(null, "Dừng áp dụng chương trình khuyến mãi thành công");
     } catch (DataAccessException e) {
       log.error("Lỗi khi dừng áp dụng khuyến mãi: {}", maChuanHoa, e);
-      return KetQua.loi("Dừng áp dụng khuyến mãi thất bại: " + e.getMessage());
+      return KetQua.loi("Dừng áp dụng khuyến mãi thất bại");
     }
   }
 
   /** Bắt buộc phiên đăng nhập hiện tại là Nhân viên quản lý (UC012). */
   private static void yeuCauQuanLy() {
     boolean laQuanLy = CurrentSession.get()
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong())
         .map(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
         .orElse(false);
     if (!laQuanLy) {
@@ -478,13 +487,13 @@ public final class KhuyenMaiController {
 
   /** Kiểm tra tệp trước khi hiển thị hoặc xác nhận nhập. */
   public ImportResult xemTruocNhapExcel(ImportResult tep) {
-    yeuCauQuyenNhap();
+    yeuCauQuanLy();
     return kiemTraTep(tep).ketQua();
   }
 
   /** Nhập tất cả nhóm trong một giao dịch sau khi kiểm tra lại tệp. */
   public KetQuaNhap nhapExcel(ImportResult tep) {
-    yeuCauQuyenNhap();
+    yeuCauQuanLy();
     TepKhuyenMai daKiemTra = kiemTraTep(tep);
     if (!daKiemTra.ketQua().hopLe()) {
       return new KetQuaNhap(0, daKiemTra.ketQua());
@@ -493,10 +502,31 @@ public final class KhuyenMaiController {
     try (Connection conn = dataSource.getConnection()) {
       conn.setAutoCommit(false);
       try {
+        List<String> dongCanKhoa = daKiemTra.nhom().stream()
+            .filter(n -> n.thongTin().apDung())
+            .flatMap(n -> n.dongTheoMaSP().keySet().stream())
+            .toList();
+        khuyenMaiDao.khoaDongApDung(conn, dongCanKhoa);
         for (Nhom nhom : daKiemTra.nhom()) {
           nhomDangLuu = nhom;
-          String maKM = MaGenerator.next(conn, "KhuyenMai", "maKM", "KM");
           var tt = nhom.thongTin();
+          if (tt.apDung()) {
+            for (var chiTietDong : nhom.dongTheoMaSP().entrySet()) {
+              String maDong = chiTietDong.getKey();
+              if (khuyenMaiDao.existsChongLan(conn, maDong, tt.batDau(), tt.ketThuc(), null)) {
+                try {
+                  conn.rollback();
+                } catch (SQLException ignored) {
+                  // Giải phóng khóa trước khi báo lỗi chồng lấn.
+                }
+                return new KetQuaNhap(0, new ImportResult(tep.dong(),
+                    List.of(KhuyenMaiExcel.loi(chiTietDong.getValue(), KhuyenMaiExcel.MA_DONG,
+                        "Dòng sản phẩm có khuyến mãi đang áp dụng trong cùng khoảng ngày: " + maDong)),
+                    tep.tongSoDong()));
+              }
+            }
+          }
+          String maKM = MaGenerator.next(conn, "KhuyenMai", "maKM", "KM");
           List<ChiTietKhuyenMai> chiTiet = nhom.dongTheoMaSP().keySet().stream()
               .map(maDong -> new ChiTietKhuyenMai(maKM, daKiemTra.dongSanPham().get(maDong))).toList();
           khuyenMaiDao.insert(conn, new KhuyenMai(maKM, tt.ten(), tt.batDau(), tt.ketThuc(),
@@ -512,6 +542,12 @@ public final class KhuyenMaiController {
           e.addSuppressed(rollbackError);
         }
         throw e;
+      } finally {
+        try {
+          conn.setAutoCommit(true);
+        } catch (SQLException ignored) {
+          // Kết nối đóng ngay sau đây.
+        }
       }
     } catch (SQLException | DataAccessException e) {
       log.error("Lỗi khi nhập chương trình khuyến mãi", e);
@@ -540,6 +576,21 @@ public final class KhuyenMaiController {
     Map<String, DongSanPham> dongSanPham = new HashMap<>();
     if (loi.isEmpty()) {
       kiemTraDongNhap(nhom, dongSanPham, loi);
+    } else {
+      var dongCoLoi = new HashSet<Integer>();
+      loi.forEach(l -> dongCoLoi.add(l.soDongExcel()));
+      var maNhomCoLoi = new HashSet<String>();
+      var maNhomTheoDong = new HashMap<Integer, String>();
+      for (var dong : tep.dong()) {
+        String maNhom = (String) dong.giaTri().get(KhuyenMaiExcel.MA_NHOM);
+        maNhomTheoDong.put(dong.soDongExcel(), maNhom);
+        if (dongCoLoi.contains(dong.soDongExcel())) {
+          maNhomCoLoi.add(maNhom);
+        }
+      }
+      kiemTraDongNhap(nhom.stream()
+          .filter(n -> !maNhomCoLoi.contains(maNhomTheoDong.get(n.dongDau())))
+          .toList(), dongSanPham, loi);
     }
     return new TepKhuyenMai(new ImportResult(tep.dong(), loi, tep.tongSoDong()), nhom, dongSanPham);
   }
@@ -580,13 +631,6 @@ public final class KhuyenMaiController {
         }
       }
     }
-  }
-
-  private static void yeuCauQuyenNhap() {
-    boolean duocNhap = CurrentSession.get().map(nv ->
-        nv.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY
-            || nv.loaiQuyen() == LoaiQuyen.NHAN_VIEN_BAN_HANG).orElse(false);
-    if (!duocNhap) throw new SecurityException("Cần đăng nhập để nhập khuyến mãi");
   }
 
   public record KetQuaNhap(int soChuongTrinh, ImportResult ketQua) {}

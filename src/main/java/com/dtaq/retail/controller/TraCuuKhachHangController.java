@@ -2,6 +2,7 @@ package com.dtaq.retail.controller;
 
 import com.dtaq.retail.dao.KhachHangDao;
 import com.dtaq.retail.dao.KhachHangGiaoDichDao;
+import com.dtaq.retail.dao.Trang;
 import com.dtaq.retail.dao.KhachHangGiaoDichDao.ChiTietHoaDonView;
 import com.dtaq.retail.dao.KhachHangGiaoDichDao.ChiTietPhieuView;
 import com.dtaq.retail.dao.KhachHangGiaoDichDao.HoaDonTomTat;
@@ -54,11 +55,23 @@ public final class TraCuuKhachHangController {
    */
   public Optional<KhachHang> timKhach(String soDienThoai) {
     yeuCauNhanVienBanHang();
-    String sdt = soDienThoai == null ? "" : soDienThoai.replaceAll("\\s", "");
+    String sdt = KiemTraHoSo.chuanHoaSdt(soDienThoai);
     if (sdt.isEmpty()) {
       return Optional.empty();
     }
     return khachHangDao.findBySdt(sdt);
+  }
+
+  /**
+   * Đọc một trang khách hàng theo thứ tự mã khách hàng tăng dần để duyệt trước khi nhập từ khóa.
+   *
+   * @param boQua số dòng bỏ qua
+   * @param gioiHan số dòng tối đa của trang
+   * @return trang khách hàng cùng tổng số hồ sơ
+   */
+  public Trang<KhachHang> danhSachTrang(int boQua, int gioiHan) {
+    yeuCauNhanVienBanHang();
+    return khachHangDao.findTrang(Math.max(0, boQua), Math.max(1, gioiHan));
   }
 
   /**
@@ -107,8 +120,10 @@ public final class TraCuuKhachHangController {
     List<HoaDonTomTat> daTra = hoaDons.stream().filter(HoaDonTomTat::daThanhToan).toList();
     BigDecimal tong = daTra.stream().map(HoaDonTomTat::tongThanhToan)
         .reduce(BigDecimal.ZERO, BigDecimal::add);
+    BigDecimal chiTieuRong =
+        tong.subtract(daHoanTra == null ? BigDecimal.ZERO : daHoanTra).max(BigDecimal.ZERO);
     BigDecimal trungBinh = daTra.isEmpty() ? BigDecimal.ZERO
-        : tong.divide(BigDecimal.valueOf(daTra.size()), 0, RoundingMode.HALF_UP);
+        : chiTieuRong.divide(BigDecimal.valueOf(daTra.size()), 0, RoundingMode.HALF_UP);
     int soMay = daTra.stream().mapToInt(HoaDonTomTat::soSanPham).sum();
     LocalDate ganNhat = daTra.stream().map(HoaDonTomTat::ngayLap).max(LocalDate::compareTo).orElse(null);
     LocalDate dauTien = daTra.stream().map(HoaDonTomTat::ngayLap).min(LocalDate::compareTo).orElse(null);
@@ -118,8 +133,6 @@ public final class TraCuuKhachHangController {
         .filter(p -> p.trangThaiDuyet() != TrangThaiDuyet.TU_CHOI)
         .filter(p -> p.trangThaiXuLy() == TrangThaiXuLyPhieu.NHAP
             || p.trangThaiXuLy() == TrangThaiXuLyPhieu.CHO_XU_LY).count();
-    BigDecimal chiTieuRong =
-        tong.subtract(daHoanTra == null ? BigDecimal.ZERO : daHoanTra).max(BigDecimal.ZERO);
     return new TongQuanKhach(daTra.size(), chiTieuRong, trungBinh, soMay, ganNhat, dauTien, soNgay,
         phieus.size(), (int) phieuMo);
   }
@@ -128,8 +141,8 @@ public final class TraCuuKhachHangController {
    * Tóm tắt khách hàng cho màn hình tra cứu.
    *
    * @param soHoaDon số hóa đơn đã thanh toán
-   * @param tongChiTieu tổng thanh toán (VND, đã làm tròn từng hóa đơn)
-   * @param trungBinhHoaDon giá trị trung bình mỗi hóa đơn (VND, HALF_UP)
+   * @param tongChiTieu tổng thanh toán sau khi trừ tiền đã hoàn (VND)
+   * @param trungBinhHoaDon chi tiêu ròng chia cho số hóa đơn đã thanh toán (VND, HALF_UP)
    * @param soMay tổng số máy đã mua
    * @param lanMuaGanNhat ngày mua gần nhất; {@code null} nếu chưa mua
    * @param lanMuaDauTien ngày mua đầu tiên; {@code null} nếu chưa mua
@@ -200,7 +213,8 @@ public final class TraCuuKhachHangController {
 
   private static void yeuCauNhanVienBanHang() {
     boolean duocPhep = CurrentSession.get()
-        .filter(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_BAN_HANG)
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong()
+            && nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_BAN_HANG)
         .isPresent();
     if (!duocPhep) {
       throw new SecurityException(LOI_QUYEN);

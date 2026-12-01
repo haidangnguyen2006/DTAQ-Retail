@@ -132,4 +132,12 @@ public class AddDefectiveProductDialog extends ModalDialog {
           laPhieuTra));
     }
   }
+
+  /** Không cho đóng hộp thoại khi thao tác lưu đang chạy nền. */
+  @Override
+  protected void requestClose() {
+    if (!busy) {
+      super.requestClose();
+    }
+  }
 }

@@ -22,6 +22,7 @@ public class ShortcutBar extends JPanel {
       JLabel lbl = new JLabel("<html><b>" + item.key() + "</b>  " + item.desc() + "</html>");
       lbl.setFont(DtaqFonts.HINT);
       lbl.setForeground(DtaqColors.TEXT_MUTED);
+      lbl.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 0, 0, 4));
       add(lbl);
     }
   }
@@ -30,6 +31,7 @@ public class ShortcutBar extends JPanel {
     return new ShortcutBar(List.of(
         new ShortcutItem("F2", "Khách hàng"),
         new ShortcutItem("F3", "Sản phẩm"),
+        new ShortcutItem("Ctrl+S", "Lưu tạm"),
         new ShortcutItem("F8", "Thanh toán"),
         new ShortcutItem("↑ ↓", "Chọn kết quả")
     ));

@@ -113,17 +113,19 @@ public final class ThongKeNhanVienController {
     if (tep == null || baoCao == null) {
       return "Chưa có tệp hoặc báo cáo để xuất";
     }
+    boolean coTongDuong = baoCao.tongSauDieuChinh().signum() > 0;
     List<Object[]> rows = new ArrayList<>();
     for (DongThongKeNhanVien d : baoCao.dong()) {
       rows.add(new Object[] {d.maNV(), d.hoTen(), d.soHoaDon(), d.doanhSo(), d.dieuChinh(), d.sauDieuChinh(),
           trungBinhHoaDon(d.sauDieuChinh(), d.soHoaDon()),
           dinhDangPhanTram(phanTram(d.dieuChinh(), d.doanhSo())),
-          dinhDangPhanTram(phanTram(d.sauDieuChinh(), baoCao.tongSauDieuChinh()))});
+          coTongDuong ? dinhDangPhanTram(phanTram(d.sauDieuChinh(), baoCao.tongSauDieuChinh())) : "—"});
     }
     rows.add(new Object[] {"Tổng cộng", null, baoCao.tongSoHoaDon(), baoCao.tongDoanhSo(),
         baoCao.tongDieuChinh(), baoCao.tongSauDieuChinh(),
         trungBinhHoaDon(baoCao.tongSauDieuChinh(), baoCao.tongSoHoaDon()),
-        dinhDangPhanTram(phanTram(baoCao.tongDieuChinh(), baoCao.tongDoanhSo())), "100%"});
+        dinhDangPhanTram(phanTram(baoCao.tongDieuChinh(), baoCao.tongDoanhSo())),
+        coTongDuong ? "100%" : "—"});
     String tieuDe = "Thống kê doanh số theo nhân viên từ " + NGAY.format(baoCao.ky().tuNgay())
         + " đến " + NGAY.format(baoCao.ky().denNgay());
     try {
@@ -137,7 +139,8 @@ public final class ThongKeNhanVienController {
 
   private static void yeuCauQuanLy() {
     boolean duocPhep = CurrentSession.get()
-        .filter(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong()
+            && nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
         .isPresent();
     if (!duocPhep) {
       throw new SecurityException(LOI_QUYEN);
@@ -248,13 +251,13 @@ public final class ThongKeNhanVienController {
     // 2. Người dẫn đầu và mức phụ thuộc.
     DongThongKeNhanVien dau = dong.stream()
         .max(Comparator.comparing(DongThongKeNhanVien::sauDieuChinh)).orElseThrow();
-    BigDecimal tyTrongDau = phanTram(dau.sauDieuChinh(), tong);
+    BigDecimal tyTrongDau = tong.signum() > 0 ? phanTram(dau.sauDieuChinh(), tong) : null;
     if (dong.size() > 1 && tyTrongDau != null && dau.sauDieuChinh().signum() > 0) {
       boolean phuThuoc = dong.size() >= 3 && tyTrongDau.compareTo(BigDecimal.valueOf(50)) > 0;
       ketQua.add(new NhanXet(phuThuoc ? MucNhanXet.CANH_BAO : MucNhanXet.TICH_CUC,
           dau.hoTen() + " dẫn đầu với " + TienUtil.dinhDang(dau.sauDieuChinh()) + ", chiếm "
-              + dinhDangPhanTram(tyTrongDau) + " doanh số thực"
-              + (phuThuoc ? " — doanh thu đang phụ thuộc nhiều vào một người." : ".")));
+              + dinhDangPhanTram(tyTrongDau) + " doanh số thực."
+              + (phuThuoc ? " Doanh số phụ thuộc nhiều vào một nhân viên." : "")));
     }
 
     // 3. Tỉ lệ hàng trả bất thường: ít nhất 10% và gấp đôi mức chung.
@@ -265,7 +268,7 @@ public final class ThongKeNhanVienController {
           && tyLe.compareTo(tyLeChung.multiply(BigDecimal.TWO)) >= 0) {
         ketQua.add(new NhanXet(MucNhanXet.CANH_BAO, d.hoTen() + " có tỉ lệ hàng trả "
             + dinhDangPhanTram(tyLe) + " (mức chung " + dinhDangPhanTram(tyLeChung)
-            + ") — nên rà soát cách tư vấn và kiểm tra máy trước khi giao."));
+            + ")."));
       }
       if (d.soHoaDon() == 0 && d.dieuChinh().signum() > 0) {
         ketQua.add(new NhanXet(MucNhanXet.CANH_BAO, d.hoTen()
@@ -281,7 +284,7 @@ public final class ThongKeNhanVienController {
           .max(Comparator.comparing(d -> trungBinhHoaDon(d.sauDieuChinh(), d.soHoaDon()))).orElseThrow();
       ketQua.add(new NhanXet(MucNhanXet.THONG_TIN, aov.hoTen() + " có giá trị trung bình mỗi hóa đơn cao nhất: "
           + TienUtil.dinhDang(trungBinhHoaDon(aov.sauDieuChinh(), aov.soHoaDon())) + " (mức chung "
-          + TienUtil.dinhDang(trungBinhHoaDon(tong, tongHoaDon)) + ") — kinh nghiệm bán kèm, bán nâng cấp đáng chia sẻ."));
+          + TienUtil.dinhDang(trungBinhHoaDon(tong, tongHoaDon)) + ")."));
     }
 
     // 5. Biến động mạnh của từng người so với kỳ trước (giảm quá 30%).
@@ -290,7 +293,7 @@ public final class ThongKeNhanVienController {
         BigDecimal bd = phanTram(d.sauDieuChinh().subtract(t.sauDieuChinh()), t.sauDieuChinh().abs());
         if (bd != null && bd.compareTo(BigDecimal.valueOf(-30)) < 0) {
           ketQua.add(new NhanXet(MucNhanXet.CANH_BAO, d.hoTen() + " giảm " + dinhDangPhanTram(bd.abs())
-              + " doanh số so với kỳ trước — cần trao đổi để tìm nguyên nhân."));
+              + " doanh số so với kỳ trước."));
         }
       });
     }

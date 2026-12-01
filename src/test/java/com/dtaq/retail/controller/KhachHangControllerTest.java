@@ -151,6 +151,15 @@ class KhachHangControllerTest {
   }
 
   @Test
+  @DisplayName("Cập nhật gặp trùng SĐT đồng thời (SQLState 23505) báo đúng lỗi trên trường SĐT")
+  void capNhatTrungSdtKhiGhiDongThoiTraLoiSdt() {
+    dao.loiTrungSdtKhiUpdate = true;
+    KetQuaLuuKhach ketQua = controller.capNhatKhach(BINH.maKH(), BINH.hoTen(), "0909998877", null);
+    assertEquals(TrangThaiLuu.LOI, ketQua.trangThai());
+    assertEquals(KhachHangController.TRUONG_SDT, ketQua.truongLoi());
+  }
+
+  @Test
   @DisplayName("Tìm theo SĐT bỏ qua khoảng trắng")
   void timTheoSdt() {
     assertEquals(Optional.of(AN), controller.timTheoSdt(" 0902 100 001 "));
@@ -255,6 +264,7 @@ class KhachHangControllerTest {
     int soLanInsert;
     int soLanUpdate;
     boolean loiUpdate;
+    boolean loiTrungSdtKhiUpdate;
 
     @Override
     public Optional<KhachHang> findBySdt(String soDienThoai) {
@@ -279,6 +289,10 @@ class KhachHangControllerTest {
 
     @Override
     public void update(KhachHang khachHang) {
+      if (loiTrungSdtKhiUpdate) {
+        throw new DataAccessException(
+            "trùng SĐT", new SQLException("duplicate key uq_khachhang_sodienthoai", "23505"));
+      }
       if (loiUpdate) {
         throw new DataAccessException("lỗi giả lập");
       }

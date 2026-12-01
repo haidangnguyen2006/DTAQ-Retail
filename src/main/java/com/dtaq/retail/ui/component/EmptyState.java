@@ -17,22 +17,22 @@ public class EmptyState extends JPanel {
   }
 
   public EmptyState(String iconName, String titleText, String hintText, DtaqButton action) {
-    // Căn cả cụm vào giữa thay vì "fill": "fill" chia đều chiều cao thừa cho từng hàng, đẩy chữ xa icon.
-    super(new MigLayout("insets 28 32 28 32, align 50% 50%", "[center]", "[]12[]4[]"));
+    // Căn cả cụm vào giữa; nhãn dùng growx + căn giữa để chữ tiếng Việt không bị cắt 2-3px mép phải.
+    super(new MigLayout("fillx, insets 28 32 28 32, align 50% 50%", "[center, grow]", "[]12[]4[]"));
     setOpaque(false);
 
     add(Tile.icon(iconName, 23, DtaqColors.TEXT_MUTED, DtaqColors.DISABLED_BG, 46, DtaqSpacing.RADIUS_L), "center, wrap");
 
-    JLabel title = new JLabel(titleText);
+    JLabel title = new JLabel(titleText, javax.swing.SwingConstants.CENTER);
     title.setFont(DtaqFonts.EMPTY_TITLE);
     title.setForeground(DtaqColors.TEXT);
-    add(title, "center, wrap");
+    add(title, "growx, wrap");
 
     if (hintText != null && !hintText.trim().isEmpty()) {
-      JLabel hint = new JLabel(hintText);
+      JLabel hint = new JLabel(hintText, javax.swing.SwingConstants.CENTER);
       hint.setFont(DtaqFonts.CAPTION);
       hint.setForeground(DtaqColors.TEXT_MUTED);
-      add(hint, "center, wrap");
+      add(hint, "growx, wrap");
     }
 
     if (action != null) {

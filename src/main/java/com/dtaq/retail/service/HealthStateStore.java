@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -62,18 +63,33 @@ public class HealthStateStore {
    * @return trạng thái đã lưu, hoặc trạng thái rỗng
    */
   public HealthState doc() {
-    if (!Files.isRegularFile(file)) {
-      log.warn("Chưa có tệp trạng thái sức khỏe {}; dùng trạng thái rỗng",
-          file.toAbsolutePath());
-      return HealthState.rong();
+    synchronized (HealthStateStore.class) {
+      if (!Files.isRegularFile(file)) {
+        log.warn("Chưa có tệp trạng thái sức khỏe {}; dùng trạng thái rỗng",
+            file.toAbsolutePath());
+        return HealthState.rong();
+      }
+      try {
+        String noiDung = Files.readString(file, StandardCharsets.UTF_8);
+        return parse(noiDung);
+      } catch (IOException | RuntimeException e) {
+        log.warn("Không đọc được trạng thái sức khỏe {}: {}; dùng trạng thái rỗng",
+            file.toAbsolutePath(), e.getMessage());
+        return HealthState.rong();
+      }
     }
-    try {
-      String noiDung = Files.readString(file, StandardCharsets.UTF_8);
-      return parse(noiDung);
-    } catch (IOException | RuntimeException e) {
-      log.warn("Không đọc được trạng thái sức khỏe {}: {}; dùng trạng thái rỗng",
-          file.toAbsolutePath(), e.getMessage());
-      return HealthState.rong();
+  }
+
+  /**
+   * Đọc, biến đổi và ghi trạng thái nguyên tử giữa các luồng trong cùng tiến trình.
+   */
+  public void capNhat(UnaryOperator<HealthState> bienDoi) {
+    Objects.requireNonNull(bienDoi, "bienDoi");
+    synchronized (HealthStateStore.class) {
+      HealthState moi = bienDoi.apply(doc());
+      if (moi != null) {
+        ghi(moi);
+      }
     }
   }
 
@@ -87,34 +103,41 @@ public class HealthStateStore {
    */
   public void ghi(HealthState state) {
     Objects.requireNonNull(state, "state");
-    Path ten = file.getFileName();
-    if (ten == null) {
-      log.warn("Đường dẫn trạng thái sức khỏe không có tên tệp: {}", file);
-      return;
-    }
-    HealthState ban = new HealthState(state.baseline(), state.suspiciousStreak(),
-        state.openIncidentId(), state.lastNotifiedAt(), state.autoRestoreAttempts(),
-        state.lastStatus(), Instant.now());
-    Path tam = file.resolveSibling(ten + TEN_TEP_TAM_SUFFIX);
-    try {
-      Path thuMuc = file.toAbsolutePath().getParent();
-      if (thuMuc != null) {
-        Files.createDirectories(thuMuc);
+    synchronized (HealthStateStore.class) {
+      Path ten = file.getFileName();
+      if (ten == null) {
+        log.warn("Đường dẫn trạng thái sức khỏe không có tên tệp: {}", file);
+        return;
       }
-      Files.writeString(tam, toJson(ban), StandardCharsets.UTF_8);
+      HealthState ban = new HealthState(state.baseline(), state.suspiciousStreak(),
+          state.openIncidentId(), state.lastNotifiedAt(), state.autoRestoreAttempts(),
+          state.lastStatus(), Instant.now());
+      Path tam = null;
       try {
-        Files.move(tam, file, StandardCopyOption.REPLACE_EXISTING,
-            StandardCopyOption.ATOMIC_MOVE);
-      } catch (AtomicMoveNotSupportedException e) {
-        Files.move(tam, file, StandardCopyOption.REPLACE_EXISTING);
-      }
-    } catch (IOException e) {
-      log.warn("Không ghi được trạng thái sức khỏe {}: {}", file.toAbsolutePath(), e.getMessage());
-    } finally {
-      try {
-        Files.deleteIfExists(tam);
+        Path thuMuc = file.toAbsolutePath().getParent();
+        if (thuMuc != null) {
+          Files.createDirectories(thuMuc);
+          tam = Files.createTempFile(thuMuc, ten.toString() + ".", TEN_TEP_TAM_SUFFIX);
+        } else {
+          tam = file.resolveSibling(ten + TEN_TEP_TAM_SUFFIX);
+        }
+        Files.writeString(tam, toJson(ban), StandardCharsets.UTF_8);
+        try {
+          Files.move(tam, file, StandardCopyOption.REPLACE_EXISTING,
+              StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+          Files.move(tam, file, StandardCopyOption.REPLACE_EXISTING);
+        }
       } catch (IOException e) {
-        log.warn("Không xóa được tệp tạm trạng thái sức khỏe {}: {}", tam, e.getMessage());
+        log.warn("Không ghi được trạng thái sức khỏe {}: {}", file.toAbsolutePath(), e.getMessage());
+      } finally {
+        if (tam != null) {
+          try {
+            Files.deleteIfExists(tam);
+          } catch (IOException e) {
+            log.warn("Không xóa được tệp tạm trạng thái sức khỏe {}: {}", tam, e.getMessage());
+          }
+        }
       }
     }
   }

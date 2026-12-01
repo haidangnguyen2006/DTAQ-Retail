@@ -9,6 +9,7 @@ import com.dtaq.retail.util.OtpCodes;
 import com.dtaq.retail.util.PasswordHasher;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -70,30 +71,18 @@ public final class PasswordResetController {
         return;
       }
 
-      Instant now = Instant.now(clock);
-      Optional<PasswordResetDao.Ticket> phieuHienCo =
-          passwordResetDao.findTicket(nhanVien.maNV());
-      if (phieuHienCo.isPresent()) {
-        Instant lanGuiCuoi = phieuHienCo.get().lastSentAt();
-        if (lanGuiCuoi != null
-            && lanGuiCuoi.plus(OtpCodes.THOI_GIAN_CHO_GUI_LAI).isAfter(now)) {
-          return;
-        }
-      }
-
+      Instant now = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
       String ma = OtpCodes.sinhMa();
-      passwordResetDao.saveTicket(new PasswordResetDao.Ticket(
-          nhanVien.maNV(),
-          OtpCodes.bam(ma),
-          now,
-          now.plus(OtpCodes.THOI_HAN),
-          0,
-          now));
+      PasswordResetDao.Ticket phieu = new PasswordResetDao.Ticket(
+          nhanVien.maNV(), OtpCodes.bam(ma), now, now.plus(OtpCodes.THOI_HAN), 0, now);
+      if (!passwordResetDao.saveTicket(phieu)) {
+        return;
+      }
 
       try {
         mailer.sendPasswordResetCode(email, ma);
       } catch (RuntimeException e) {
-        xoaPhieuQuietly(nhanVien.maNV());
+        xoaPhieuQuietly(phieu);
         log.warn("Không gửi được email xác nhận (exception={})", e.getClass().getName());
       }
     } catch (RuntimeException e) {
@@ -124,6 +113,9 @@ public final class PasswordResetController {
         return new KetQua(KetQuaDatLai.INVALID_CODE);
       }
       NhanVien nhanVien = timThay.get();
+      if (!nhanVien.trangThaiHoatDong()) {
+        return new KetQua(KetQuaDatLai.INVALID_CODE);
+      }
 
       Optional<PasswordResetDao.Ticket> timPhieu = passwordResetDao.findTicket(nhanVien.maNV());
       if (timPhieu.isEmpty()) {
@@ -132,21 +124,20 @@ public final class PasswordResetController {
       PasswordResetDao.Ticket phieu = timPhieu.get();
 
       Instant now = Instant.now(clock);
-      if (now.isAfter(phieu.expiresAt())) {
-        passwordResetDao.deleteTicket(nhanVien.maNV());
+      if (!now.isBefore(phieu.expiresAt())) {
+        passwordResetDao.deleteTicket(phieu);
         return new KetQua(KetQuaDatLai.CODE_EXPIRED);
       }
 
       if (phieu.soLanThu() >= OtpCodes.SO_LAN_THU_TOI_DA) {
-        passwordResetDao.deleteTicket(nhanVien.maNV());
+        passwordResetDao.deleteTicket(phieu);
         return new KetQua(KetQuaDatLai.TOO_MANY_ATTEMPTS);
       }
 
       if (!OtpCodes.khop(maDaNhap, phieu.codeHash())) {
-        int lanThu = phieu.soLanThu() + 1;
-        passwordResetDao.updateAttempts(nhanVien.maNV(), lanThu);
+        int lanThu = passwordResetDao.incrementAttempts(phieu);
         if (lanThu >= OtpCodes.SO_LAN_THU_TOI_DA) {
-          passwordResetDao.deleteTicket(nhanVien.maNV());
+          passwordResetDao.deleteTicket(phieu);
           return new KetQua(KetQuaDatLai.TOO_MANY_ATTEMPTS);
         }
         return new KetQua(KetQuaDatLai.INVALID_CODE);
@@ -159,18 +150,18 @@ public final class PasswordResetController {
         return new KetQua(KetQuaDatLai.WEAK_PASSWORD);
       }
 
-      passwordResetDao.consume(
-          nhanVien.maNV(), PasswordHasher.hash(matKhauMoi.toCharArray()));
-      return new KetQua(KetQuaDatLai.SUCCESS);
+      String matKhauDaBam = PasswordHasher.hash(matKhauMoi.toCharArray());
+      boolean daThayDoi = passwordResetDao.consume(phieu, matKhauDaBam, Instant.now(clock));
+      return new KetQua(daThayDoi ? KetQuaDatLai.SUCCESS : KetQuaDatLai.INVALID_CODE);
     } catch (DataAccessException e) {
       log.warn("Không thể đặt lại mật khẩu (exception={})", e.getClass().getName());
       return new KetQua(KetQuaDatLai.DATA_ERROR);
     }
   }
 
-  private void xoaPhieuQuietly(String maNV) {
+  private void xoaPhieuQuietly(PasswordResetDao.Ticket phieu) {
     try {
-      passwordResetDao.deleteTicket(maNV);
+      passwordResetDao.deleteTicket(phieu);
     } catch (RuntimeException e) {
       log.warn("Không thể xóa phiếu đặt lại mật khẩu (exception={})", e.getClass().getName());
     }

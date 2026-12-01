@@ -14,14 +14,17 @@ import com.dtaq.retail.util.PgCommandExecutor;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,7 +47,7 @@ public class BackupService {
   private static final int GIOI_HAN_THONG_BAO = 500;
 
   private static final DateTimeFormatter DINH_DANG_THOI_GIAN =
-      DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss").withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
+      DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss_SSS").withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 
   private final DataSource dataSource;
   private final BackupStore store;
@@ -143,9 +146,13 @@ public class BackupService {
    * @throws BackupException nêu rõ lý do khi tệp thiếu, sai kích thước, sai mã băm hoặc không hợp lệ
    */
   public void kiemTra(BackupRecord banGhi) {
+    kiemTra(banGhi, List.of());
+  }
+
+  void kiemTra(BackupRecord banGhi, List<String> bangCanCo) {
     Objects.requireNonNull(banGhi, "banGhi");
     Path tep = banGhi.filePath();
-    if (!Files.isRegularFile(tep)) {
+    if (!Files.isRegularFile(tep, LinkOption.NOFOLLOW_LINKS)) {
       throw new BackupException("Không tìm thấy tệp sao lưu: " + tep.toAbsolutePath());
     }
     try {
@@ -155,16 +162,32 @@ public class BackupService {
             + banGhi.fileSize() + " byte, thực tế " + kichThuoc + " byte");
       }
       if (banGhi.sha256() == null || banGhi.sha256().isBlank()) {
-        throw new BackupException("Bản ghi không có mã SHA-256 để kiểm tra");
+        throw new BackupException("Bản sao lưu thiếu thông tin xác minh");
       }
       String shaThucTe = BackupManifest.sha256(tep);
       if (!shaThucTe.equalsIgnoreCase(banGhi.sha256())) {
-        throw new BackupException("Mã SHA-256 không khớp: tệp sao lưu đã bị thay đổi");
+        throw new BackupException("Tệp sao lưu đã bị thay đổi");
       }
       PgCommandExecutor.KetQua kiemTraNoiDung = pg.listContents(tep);
       if (!kiemTraNoiDung.thanhCong()) {
-        throw new BackupException("Tệp sao lưu không hợp lệ: "
-            + rutGon(kiemTraNoiDung.output()));
+        log.warn("Không đọc được nội dung tệp sao lưu: {}", rutGon(kiemTraNoiDung.output()));
+        throw new BackupException("Tệp sao lưu không hợp lệ");
+      }
+      if (!bangCanCo.isEmpty()) {
+        Set<String> bangTrongBanSao = new HashSet<>();
+        kiemTraNoiDung.output().lines().forEach(dong -> {
+          String[] cot = dong.strip().split("\\s+");
+          if (cot.length >= 8 && cot[0].matches("[0-9]+;")
+              && cot[3].equals("TABLE") && cot[4].equals("DATA") && cot[5].equals("public")) {
+            bangTrongBanSao.add(cot[6]);
+          }
+        });
+        List<String> bangThieu = bangCanCo.stream()
+            .filter(bang -> !bangTrongBanSao.contains(bang)).toList();
+        if (!bangThieu.isEmpty()) {
+          log.warn("Bản sao lưu thiếu bảng: {}", bangThieu);
+          throw new BackupException("Bản sao lưu thiếu dữ liệu bắt buộc");
+        }
       }
     } catch (IOException e) {
       throw new BackupException("Không thể kiểm tra tệp sao lưu " + banGhi.fileName(), e);
@@ -199,15 +222,15 @@ public class BackupService {
   }
 
   private BackupRecord thucHienSaoLuu(LoaiSaoLuu loai, String nguoiThucHien) {
-    String thoiDiem = DINH_DANG_THOI_GIAN.format(Instant.now());
-    Path tam = store.duongDanTam(thoiDiem);
-    Path chinhThuc = store.duongDanChinhThuc(thoiDiem);
     try {
       store.taoThuMuc();
     } catch (IOException e) {
       throw new BackupException(
           "Không tạo được thư mục sao lưu " + store.thuMuc().toAbsolutePath(), e);
     }
+    String thoiDiem = chonThoiDiemKhongTrung();
+    Path tam = store.duongDanTam(thoiDiem);
+    Path chinhThuc = store.duongDanChinhThuc(thoiDiem);
 
     PgCommandExecutor.KetQua ketQuaDump = pg.dump(tam);
     if (!ketQuaDump.thanhCong()) {
@@ -219,36 +242,60 @@ public class BackupService {
       long kichThuoc = Files.size(tam);
       if (kichThuoc <= 0) {
         xoaTam(tam);
-        throw new BackupException("Sao lưu thất bại: tệp dump rỗng");
+        throw ghiThatBai(loai, nguoiThucHien, chinhThuc, "tệp dump rỗng");
       }
       PgCommandExecutor.KetQua kiemTraNoiDung = pg.listContents(tam);
       if (!kiemTraNoiDung.thanhCong()) {
         xoaTam(tam);
-        throw new BackupException("Sao lưu thất bại: tệp dump không hợp lệ: "
-            + rutGon(kiemTraNoiDung.output()));
+        String chiTiet = rutGon(kiemTraNoiDung.output());
+        throw ghiThatBai(loai, nguoiThucHien, chinhThuc,
+            chiTiet.isBlank() ? "tệp dump không hợp lệ" : "tệp dump không hợp lệ: " + chiTiet);
       }
       String sha256 = BackupManifest.sha256(tam);
       chuyenThanhChinhThuc(tam, chinhThuc);
 
       BackupRecord banGhi = new BackupRecord(null, chinhThuc, kichThuoc, sha256, loai,
           TrangThaiSaoLuu.SUCCESS, "Sao lưu thành công", Instant.now(), nguoiThucHien,
-          pg.phienBan().output().lines().findFirst().orElse(""), pg.database());
+          phienBanPg(), pg.database());
       try {
         store.ghiMeta(banGhi);
       } catch (IOException e) {
         throw new BackupException(
-            "Không ghi được metadata cho " + chinhThuc.getFileName(), e);
+            "Không lưu được thông tin của " + chinhThuc.getFileName(), e);
       }
 
       ghiLichSu(banGhi);
-      store.saoChepPhu(banGhi);
-      store.donDep(BackupConfig.soNgayGiu(), Instant.now());
+      if (loai != LoaiSaoLuu.SAFETY) {
+        store.saoChepPhu(banGhi);
+        store.donDep(BackupConfig.soNgayGiu(), Instant.now());
+      }
       log.info("Đã sao lưu cơ sở dữ liệu vào {}", chinhThuc.toAbsolutePath());
       return banGhi;
     } catch (IOException e) {
       xoaTam(tam);
-      throw new BackupException("Sao lưu thất bại: " + e.getMessage(), e);
+      log.warn("Không ghi được tệp sao lưu", e);
+      throw new BackupException("Không thể lưu bản sao lưu. Hãy kiểm tra nơi lưu tệp.", e);
     }
+  }
+
+  private String chonThoiDiemKhongTrung() {
+    String goc = DINH_DANG_THOI_GIAN.format(Instant.now());
+    if (!Files.exists(store.duongDanChinhThuc(goc)) && !Files.exists(store.duongDanTam(goc))) {
+      return goc;
+    }
+    for (int i = 1; i <= 999; i++) {
+      String ungVien = goc + "_" + i;
+      if (!Files.exists(store.duongDanChinhThuc(ungVien))
+          && !Files.exists(store.duongDanTam(ungVien))) {
+        return ungVien;
+      }
+    }
+    return goc + "_" + System.nanoTime();
+  }
+
+  private String phienBanPg() {
+    String output = pg.phienBan().output();
+    return output == null ? "" : output.lines().findFirst().orElse("").strip();
   }
 
   private BackupException ghiThatBai(LoaiSaoLuu loai, String nguoiThucHien, Path chinhThuc,
@@ -259,9 +306,14 @@ public class BackupService {
           ? "Quá thời gian chờ pg_dump"
           : "pg_dump kết thúc với mã thoát " + ketQua.exitCode();
     }
+    return ghiThatBai(loai, nguoiThucHien, chinhThuc, thongBao);
+  }
+
+  private BackupException ghiThatBai(LoaiSaoLuu loai, String nguoiThucHien, Path chinhThuc,
+      String thongBao) {
     BackupRecord thatBai = new BackupRecord(null, chinhThuc, 0L, null, loai,
-        TrangThaiSaoLuu.FAILED, thongBao, Instant.now(), nguoiThucHien,
-        pg.phienBan().output(), pg.database());
+        TrangThaiSaoLuu.FAILED, "Không thể tạo bản sao lưu", Instant.now(), nguoiThucHien,
+        phienBanPg(), pg.database());
     try {
       store.ghiMeta(thatBai);
     } catch (IOException e) {
@@ -270,7 +322,7 @@ public class BackupService {
     }
     ghiLichSu(thatBai);
     log.warn("Sao lưu thất bại: {}", thongBao);
-    return new BackupException("Sao lưu thất bại: " + thongBao);
+    return new BackupException("Không thể tạo bản sao lưu. Vui lòng thử lại.");
   }
 
   private void ghiLichSu(BackupRecord banGhi) {

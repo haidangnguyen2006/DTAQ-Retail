@@ -38,23 +38,24 @@ public class KpiCard extends Card {
 
   public KpiCard(String labelText, String initialValue, String captionText) {
     super(DtaqSpacing.CARD_PADDING_KPI, 10, DtaqSpacing.RADIUS_L);
-    setLayout(new MigLayout("fillx, insets " + DtaqSpacing.CARD_PADDING_KPI, "[grow]", "[]6[]6[]"));
+    // Cột chữ cho phép co (0:pref,grow) để icon góc phải không bao giờ bị đẩy tràn khỏi thẻ.
+    setLayout(new MigLayout("fillx, insets " + DtaqSpacing.CARD_PADDING_KPI, "[0:pref,grow][]", "[]6[]6[]"));
     setMinimumSize(new Dimension(0, 112));
 
     labelTitle.setText(labelText);
     labelTitle.setFont(DtaqFonts.LABEL);
     labelTitle.setForeground(DtaqColors.TEXT_MUTED);
-    add(labelTitle, "wrap");
+    add(labelTitle, "growx, wmin 0, wrap");
 
-    valueLabel.setText(initialValue != null ? initialValue : EMPTY_VALUE);
     valueLabel.setFont(DtaqFonts.KPI_VALUE);
     valueLabel.setForeground(DtaqColors.TEXT);
-    add(valueLabel, "wrap");
+    setValue(initialValue);
+    add(valueLabel, "growx, wmin 0, wrap");
 
     captionLabel.setFont(DtaqFonts.CAPTION);
     setCaption(captionText);
-    // Luôn giữ chỗ một dòng chú thích để thẻ không chú thích cao bằng thẻ bên cạnh.
-    add(captionLabel, "wrap, hmin 16");
+    // Luôn giữ chỗ một dòng chú thích trải hết bề ngang thẻ để chữ dài không bị cắt cứng ở mép.
+    add(captionLabel, "spanx 2, growx, wmin 0, wrap, hmin 16");
   }
 
   /**
@@ -69,22 +70,28 @@ public class KpiCard extends Card {
   }
 
   public void setValue(String value) {
-    valueLabel.setText(value == null || value.isBlank() ? EMPTY_VALUE : value);
-    // Giá trị dài thì hạ cỡ chữ theo bậc để không bị cắt số.
-    int len = valueLabel.getText().length();
-    valueLabel.setFont(len > 22 ? DtaqFonts.numeric(true, 18f, -0.2f)
-        : len > 16 ? DtaqFonts.numeric(true, 22f, -0.4f) : DtaqFonts.KPI_VALUE);
+    String text = value == null || value.isBlank() ? EMPTY_VALUE : value;
+    valueLabel.setText(text);
+    valueLabel.setToolTipText(EMPTY_VALUE.equals(text) ? null : text);
+    // Giá trị dài thì hạ cỡ chữ theo bậc để hiển thị trọn vẹn trong lưới 3-4 thẻ.
+    int len = text.length();
+    valueLabel.setFont(len > 18 ? DtaqFonts.numeric(true, 17f, -0.2f)
+        : len > 13 ? DtaqFonts.numeric(true, 19f, -0.3f)
+        : len > 10 ? DtaqFonts.numeric(true, 21f, -0.3f) : DtaqFonts.KPI_VALUE);
   }
 
   public void setCaption(String caption) {
     // Chú thích rỗng vẫn giữ một dấu cách để dòng không co về 0.
-    captionLabel.setText(caption == null || caption.isEmpty() ? " " : caption);
+    boolean co = caption != null && !caption.isEmpty();
+    captionLabel.setText(co ? caption : " ");
+    captionLabel.setToolTipText(co ? caption : null);
     captionLabel.setIcon(null);
     captionLabel.setForeground(Trend.NEUTRAL.color);
   }
 
   public void setTrend(Trend trend, String text) {
     captionLabel.setText(text != null ? text : "");
+    captionLabel.setToolTipText(text != null && !text.isBlank() ? text : null);
     captionLabel.setIcon(trend.iconName == null ? null : DtaqIcons.icon(trend.iconName, 14, trend.color));
     captionLabel.setIconTextGap(4);
     captionLabel.setForeground(trend.color);

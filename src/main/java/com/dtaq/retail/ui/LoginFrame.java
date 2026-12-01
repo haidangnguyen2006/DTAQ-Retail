@@ -188,6 +188,8 @@ public final class LoginFrame extends JFrame {
     String matKhau = new String(matKhauInput.getPassword());
 
     dangNhapButton.setBusy(true);
+    // Không cho chuyển sang Quên mật khẩu khi đăng nhập đang chạy nền.
+    quenMatKhauButton.setEnabled(false);
     clearError();
     getRootPane().setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
 
@@ -223,6 +225,7 @@ public final class LoginFrame extends JFrame {
               showError(DATA_ERROR_MESSAGE);
             } finally {
               dangNhapButton.setBusy(false);
+              quenMatKhauButton.setEnabled(true);
               getRootPane().setCursor(null);
             }
           }

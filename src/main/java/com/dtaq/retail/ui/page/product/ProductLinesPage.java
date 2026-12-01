@@ -5,6 +5,7 @@ import com.dtaq.retail.dao.DanhMucSanPhamDao;
 import com.dtaq.retail.entity.DanhMucSanPham;
 import com.dtaq.retail.entity.DongSanPham;
 import com.dtaq.retail.entity.LoaiQuyen;
+import com.dtaq.retail.exception.DataAccessException;
 import com.dtaq.retail.session.CurrentSession;
 import com.dtaq.retail.util.TienUtil;
 import com.dtaq.retail.ui.component.Pagination;
@@ -13,6 +14,7 @@ import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.ConfirmDialog;
 import com.dtaq.retail.ui.component.DataTable;
 import com.dtaq.retail.ui.component.DtaqButton;
+import com.dtaq.retail.ui.component.ExcelFileChoosers;
 import com.dtaq.retail.ui.component.FormField;
 import com.dtaq.retail.ui.component.PageHeader;
 import com.dtaq.retail.ui.component.StatefulView;
@@ -20,6 +22,7 @@ import com.dtaq.retail.ui.component.Toast;
 import com.dtaq.retail.ui.component.table.RowAction;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.awt.Component;
 import java.io.File;
@@ -27,7 +30,9 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import javax.swing.ActionMap;
 import javax.swing.DefaultListCellRenderer;
+import javax.swing.InputMap;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
@@ -35,7 +40,6 @@ import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingWorker;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 import net.miginfocom.swing.MigLayout;
 
@@ -53,8 +57,8 @@ public final class ProductLinesPage implements Page {
   private final FormField categoryField = new FormField("Danh mục", categoryBox);
   private final FormField unitField = FormField.text("Đơn vị tính", "Ví dụ: Chiếc / Cái", "package");
   private final FormField priceField = FormField.money("Giá bán trước thuế", "0");
-  private final FormField taxField = FormField.money("Thuế suất %", "0");
-  private final DtaqButton importButton = DtaqButton.secondary("Import Excel", "upload");
+  private final FormField taxField = FormField.text("Thuế suất %", "Ví dụ: 8 hoặc 10", null);
+  private final DtaqButton importButton = DtaqButton.secondary("Nhập Excel", "upload");
   private final DtaqButton saveButton = DtaqButton.primary("Lưu", "save");
   private final DtaqButton ngungButton = DtaqButton.secondary("Ngừng kinh doanh", "circle-x");
   private final DtaqButton kinhDoanhLaiButton = DtaqButton.secondary("Kinh doanh lại", "circle-check");
@@ -79,13 +83,14 @@ public final class ProductLinesPage implements Page {
     this.controller = Objects.requireNonNull(controller, "controller");
     this.danhMucSanPhamDao = danhMucSanPhamDao;
     this.view = new JPanel(new MigLayout(
-        "fill, insets " + DtaqSpacing.PAGE_PADDING + ", gapy 16",
+        "fill, insets " + DtaqSpacing.PAGE_PADDING + ", gapy 12",
         "[grow]",
-        "[][grow]"));
+        "[][][grow]"));
 
     PageHeader header = new PageHeader(
         "Quản lý dòng sản phẩm",
-        "Tạo mới và cập nhật thông tin dòng sản phẩm, giá bán trước thuế và thuế suất.");
+        null);
+    importButton.setVisible(laQuanLy());
     importButton.addActionListener(e -> importExcel());
     header.setTrailing(importButton, ngungButton, kinhDoanhLaiButton, saveButton);
     view.add(header, "growx, wrap");
@@ -118,10 +123,11 @@ public final class ProductLinesPage implements Page {
     form.add(priceField);
     form.add(taxField);
 
-    Card formCard = Card.standard();
+    Card formCard = Card.compact();
     formCard.setBody(form);
     view.add(formCard, "growx, wrap");
 
+    saveButton.setShortcutKey("Ctrl+S");
     saveButton.addActionListener(e -> luu());
     ngungButton.setEnabled(false);
     kinhDoanhLaiButton.setEnabled(false);
@@ -149,7 +155,9 @@ public final class ProductLinesPage implements Page {
 
     JPanel filterRow = new JPanel(new MigLayout("fillx, insets 0", "[grow]12[]", "[bottom]"));
     filterRow.setOpaque(false);
+    searchField.setShortcut("F2");
     searchField.getTextField().addActionListener(e -> timKiem());
+    Shortcuts.bindClearOnEscape(searchField.getTextField(), this::timKiem);
     searchButton.addActionListener(e -> timKiem());
     filterRow.add(searchField, "growx");
     // Căn nút với ô nhập: FormField chừa 20px (khoảng cách + dòng thông báo) dưới ô nhập.
@@ -169,6 +177,19 @@ public final class ProductLinesPage implements Page {
     daTimKiem = true;
     String tuKhoa = searchField.getText();
     trang.datNguon((boQua, gioiHan) -> controller.timTrang(tuKhoa, boQua, gioiHan));
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.SAVE, "saveProductLine", saveButton);
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshProductLines", () -> {
+      if (daTimKiem && trang.daCoNguon()) {
+        trang.lamMoi();
+      } else {
+        timKiem();
+      }
+    });
   }
 
   /** Lần đầu mở trang: nạp sẵn trang đầu ở luồng nền; các lần sau giữ nguyên dữ liệu đã nạp. */
@@ -197,13 +218,13 @@ public final class ProductLinesPage implements Page {
     }
     if (!ten.isEmpty()) {
       if (!text.isEmpty()) {
-        text.append(" — ");
+        text.append(" | ");
       }
       text.append(ten);
     }
     if (!moTa.isEmpty()) {
       if (!text.isEmpty()) {
-        text.append(" — ");
+        text.append(" | ");
       }
       text.append(moTa);
     }
@@ -299,7 +320,7 @@ public final class ProductLinesPage implements Page {
       priceField.setText("0");
     }
     if (dong.thue() != null) {
-      taxField.setText(dong.thue().toPlainString());
+      taxField.setText(dong.thue().stripTrailingZeros().toPlainString());
     } else {
       taxField.setText("0");
     }
@@ -358,16 +379,13 @@ public final class ProductLinesPage implements Page {
   }
 
   private void importExcel() {
-    JFileChooser chooser = new JFileChooser();
-    chooser.setDialogTitle("Chọn file Excel nhập dòng sản phẩm");
-    chooser.setFileFilter(new FileNameExtensionFilter("Excel Workbook (*.xlsx)", "xlsx"));
-    chooser.setAcceptAllFileFilterUsed(false);
+    JFileChooser chooser = ExcelFileChoosers.taoHopThoaiNhap("Chọn tệp Excel nhập dòng sản phẩm");
     if (chooser.showOpenDialog(view) != JFileChooser.APPROVE_OPTION) {
       return;
     }
     File file = chooser.getSelectedFile();
     if (file == null || !file.exists()) {
-      JOptionPane.showMessageDialog(view, "Vui lòng chọn file Excel hợp lệ.", "Import dòng sản phẩm", JOptionPane.ERROR_MESSAGE);
+      JOptionPane.showMessageDialog(view, "Vui lòng chọn tệp Excel hợp lệ.", "Nhập dòng sản phẩm", JOptionPane.ERROR_MESSAGE);
       return;
     }
 
@@ -387,23 +405,22 @@ public final class ProductLinesPage implements Page {
             JOptionPane.showMessageDialog(
                 view,
                 ketQua.thongBao(),
-                "Import dòng sản phẩm",
+                "Nhập dòng sản phẩm",
                 JOptionPane.INFORMATION_MESSAGE);
             resetForm();
-            daTimKiem = true;
-            taiDanhSach();
+            timKiem();
           } else {
             JOptionPane.showMessageDialog(
                 view,
                 ketQua.thongBao(),
-                "Import dòng sản phẩm",
+                "Nhập dòng sản phẩm",
                 JOptionPane.ERROR_MESSAGE);
           }
         } catch (Exception ex) {
           JOptionPane.showMessageDialog(
               view,
-              "Không thể import file Excel. Vui lòng kiểm tra cấu trúc dữ liệu.",
-              "Import dòng sản phẩm",
+              "Không thể nhập tệp Excel. Vui lòng kiểm tra cấu trúc dữ liệu.",
+              "Nhập dòng sản phẩm",
               JOptionPane.ERROR_MESSAGE);
         }
       }
@@ -459,6 +476,9 @@ public final class ProductLinesPage implements Page {
         try {
           DongSanPhamController.KetQua<DongSanPham> ketQua = get();
           if (ketQua.thanhCong()) {
+            if (dongDangSua != null && dongDangSua.maDongSP().equals(maDong) && ketQua.duLieu() != null) {
+              dongDangSua = ketQua.duLieu();
+            }
             Toast.success(view, ketQua.thongBao());
             taiDanhSach();
             int modelRow = -1;
@@ -511,7 +531,7 @@ public final class ProductLinesPage implements Page {
 
     String donViTinh = DongSanPhamController.normalizeDonViTinh(unitField.getText());
     if (donViTinh == null || donViTinh.isBlank()) {
-      unitField.setError("Input chỉ chấp nhận Chiếc hoặc Cái");
+      unitField.setError("Đơn vị tính chỉ chấp nhận Chiếc hoặc Cái");
       return;
     }
     unitField.setText(donViTinh);
@@ -525,34 +545,41 @@ public final class ProductLinesPage implements Page {
       return;
     }
 
-    if (taxField.getText() == null || taxField.getText().isBlank()) {
-      taxField.setError("Vui lòng nhập thuế suất");
-      return;
-    }
-    if (taxField.getMoney() < 0 || taxField.getMoney() > 100) {
-      taxField.setError("Thuế suất phải nằm trong khoảng 0% đến 100%");
+    BigDecimal thue;
+    try {
+      thue = parseThue(taxField.getText());
+    } catch (IllegalArgumentException ex) {
+      taxField.setError(ex.getMessage());
       return;
     }
 
     String maDanhMuc = ((DanhMucSanPham) selected).maDanhMuc();
     DongSanPhamController.KetQua<DongSanPham> ketQua;
-    if (dongDangSua != null) {
-      ketQua = controller.capNhat(
-          dongDangSua.maDongSP(),
-          tenField.getText(),
-          maDanhMuc,
-          donViTinh,
-          BigDecimal.valueOf(priceField.getMoney()),
-          BigDecimal.valueOf(taxField.getMoney()),
-          dongDangSua.trangThaiKinhDoanh());
-    } else {
-      ketQua = controller.themMoi(
-          tenField.getText(),
-          maDanhMuc,
-          donViTinh,
-          BigDecimal.valueOf(priceField.getMoney()),
-          BigDecimal.valueOf(taxField.getMoney()),
-          true);
+    try {
+      if (dongDangSua != null) {
+        ketQua = controller.capNhat(
+            dongDangSua.maDongSP(),
+            tenField.getText(),
+            maDanhMuc,
+            donViTinh,
+            BigDecimal.valueOf(priceField.getMoney()),
+            thue,
+            dongDangSua.trangThaiKinhDoanh());
+      } else {
+        ketQua = controller.themMoi(
+            tenField.getText(),
+            maDanhMuc,
+            donViTinh,
+            BigDecimal.valueOf(priceField.getMoney()),
+            thue,
+            true);
+      }
+    } catch (SecurityException ex) {
+      tenField.setError(ex.getMessage());
+      return;
+    } catch (DataAccessException ex) {
+      tenField.setError(DataAccessException.thongBao(ex, "Không thể lưu dòng sản phẩm"));
+      return;
     }
     if (ketQua.thanhCong()) {
       clearErrors();
@@ -573,6 +600,26 @@ public final class ProductLinesPage implements Page {
       return;
     }
     tenField.setError(ketQua.thongBao());
+  }
+
+  static BigDecimal parseThue(String text) {
+    if (text == null || text.isBlank()) {
+      throw new IllegalArgumentException("Vui lòng nhập thuế suất");
+    }
+    String chuan = text.trim().replace(',', '.');
+    BigDecimal giaTri;
+    try {
+      giaTri = new BigDecimal(chuan);
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("Thuế suất không đúng định dạng số");
+    }
+    if (giaTri.compareTo(BigDecimal.ZERO) < 0 || giaTri.compareTo(BigDecimal.valueOf(100)) > 0) {
+      throw new IllegalArgumentException("Thuế suất phải nằm trong khoảng 0% đến 100%");
+    }
+    if (giaTri.stripTrailingZeros().scale() > 2) {
+      throw new IllegalArgumentException("Thuế suất tối đa 2 chữ số thập phân");
+    }
+    return giaTri;
   }
 
   private void clearErrors() {

@@ -167,11 +167,11 @@ public final class TableRenderers {
 
     @Override
     protected Object format(Object value) {
-      if (value instanceof Number n) {
-        return MoneyFormat.format(n.longValue());
-      }
       if (value instanceof BigDecimal bd) {
         return MoneyFormat.format(bd);
+      }
+      if (value instanceof Number n) {
+        return MoneyFormat.format(n.longValue());
       }
       return value != null ? value.toString() : "";
     }

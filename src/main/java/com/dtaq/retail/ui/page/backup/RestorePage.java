@@ -18,6 +18,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.FileSizeFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.time.Instant;
@@ -27,6 +28,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.ListSelectionModel;
@@ -84,7 +87,7 @@ public final class RestorePage implements Page {
 
     PageHeader header = new PageHeader(
         "Phục hồi dữ liệu",
-        "Chọn một bản sao lưu đã kiểm tra để phục hồi toàn bộ cơ sở dữ liệu theo FR016.");
+        null);
     checkBtn.setEnabled(false);
     restoreBtn.setEnabled(false);
     checkBtn.addActionListener(e -> kiemTraTep());
@@ -94,7 +97,7 @@ public final class RestorePage implements Page {
 
     view.add(new InfoCallout(InfoCallout.Kind.WARNING,
         "Phục hồi sẽ thay thế toàn bộ dữ liệu hiện tại bằng dữ liệu trong bản sao lưu. "
-            + "Dữ liệu sau mốc backup sẽ bị mất."), "growx, wrap");
+            + "Dữ liệu sau mốc sao lưu sẽ bị mất."), "growx, wrap");
 
     dataTable.setCodeColumn(0);
     dataTable.setNumberColumn(2);
@@ -208,7 +211,7 @@ public final class RestorePage implements Page {
         busy = false;
         try {
           get();
-          capNhatKetQuaKiemTra(modelRow, "Hợp lệ");
+          capNhatKetQuaKiemTra(banGhi, "Hợp lệ");
           Toast.success(view, "Tệp hợp lệ");
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
@@ -217,7 +220,7 @@ public final class RestorePage implements Page {
           Throwable cause = e.getCause();
           log.warn("Không thể kiểm tra tệp sao lưu (exception={})",
               cause == null ? "none" : cause.getClass().getName());
-          capNhatKetQuaKiemTra(modelRow, "Không hợp lệ");
+          capNhatKetQuaKiemTra(banGhi, "Không hợp lệ");
           Toast.error(view, thongBaoLoi(cause, CHECK_ERROR));
         }
         updateActions();
@@ -276,9 +279,13 @@ public final class RestorePage implements Page {
     progress.setVisible(true);
   }
 
-  private void capNhatKetQuaKiemTra(int modelRow, String ketQua) {
-    if (modelRow >= 0 && modelRow < tableModel.getRowCount()) {
-      tableModel.setValueAt(ketQua, modelRow, 3);
+  private void capNhatKetQuaKiemTra(BackupRecord banGhi, String ketQua) {
+    // Danh sách có thể đã tải lại trong lúc kiểm tra: tìm lại dòng theo đường dẫn tệp.
+    for (int i = 0; i < rows.size() && i < tableModel.getRowCount(); i++) {
+      if (Objects.equals(rows.get(i).filePath(), banGhi.filePath())) {
+        tableModel.setValueAt(ketQua, i, 3);
+        return;
+      }
     }
   }
 
@@ -325,6 +332,15 @@ public final class RestorePage implements Page {
       case SUCCESS -> "Thành công";
       case FAILED -> "Thất bại";
     };
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshRestoreList", () -> {
+      if (!busy) {
+        taiDanhSach();
+      }
+    });
   }
 
   @Override

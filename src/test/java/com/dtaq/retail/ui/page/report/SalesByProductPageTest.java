@@ -47,6 +47,28 @@ class SalesByProductPageTest {
   }
 
   @Test
+  void sapXepTienTheoGiaTriSo() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        var page = new SalesByProductPage(null);
+        var tableField = SalesByProductPage.class.getDeclaredField("dataTable");
+        tableField.setAccessible(true);
+        var table = ((DataTable) tableField.get(page)).getTable();
+        var model = (javax.swing.table.DefaultTableModel) table.getModel();
+        model.addRow(new Object[] {"DSP-A", "Dòng A", "DM", 1L, BigDecimal.valueOf(12_500_000)});
+        model.addRow(new Object[] {"DSP-B", "Dòng B", "DM", 1L, BigDecimal.valueOf(9_000_000)});
+
+        table.getRowSorter().toggleSortOrder(4);
+
+        assertEquals("DSP-B", table.getValueAt(0, 0));
+        assertEquals("DSP-A", table.getValueAt(1, 0));
+      } catch (ReflectiveOperationException e) {
+        throw new AssertionError(e);
+      }
+    });
+  }
+
+  @Test
   void recommendationBadge_TheoDoiVaSoLuongBan() {
     DateRange range = new DateRange(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 9, 30));
 

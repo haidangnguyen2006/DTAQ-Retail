@@ -16,19 +16,16 @@ import com.dtaq.retail.ui.component.Toast;
 import com.dtaq.retail.ui.component.table.RowAction;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.awt.Frame;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
 import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.table.DefaultTableModel;
@@ -77,7 +74,7 @@ public class CategoriesPage implements Page {
 
     PageHeader header = new PageHeader(
         "Quản lý danh mục sản phẩm",
-        "Tạo danh mục và phân nhóm các dòng sản phẩm trong hệ thống.");
+        null);
 
     addCategoryButton.setShortcutKey("F4");
     addCategoryButton.addActionListener(e -> openAddDialog());
@@ -112,6 +109,7 @@ public class CategoriesPage implements Page {
 
     searchField.setShortcut("F2");
     searchField.getTextField().addActionListener(e -> applyFilter());
+    Shortcuts.bindClearOnEscape(searchField.getTextField(), this::applyFilter);
     filterRow.add(searchField, "growx");
 
     searchButton.addActionListener(e -> applyFilter());
@@ -157,29 +155,9 @@ public class CategoriesPage implements Page {
 
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0), "themDanhMuc");
-    actionMap.put("themDanhMuc", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        openAddDialog();
-      }
-    });
-
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0), "lamMoiDanhMuc");
-    actionMap.put("lamMoiDanhMuc", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        loadCategories();
-      }
-    });
-
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "timKiemDanhMuc");
-    actionMap.put("timKiemDanhMuc", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        searchField.getTextField().requestFocusInWindow();
-      }
-    });
+    Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "themDanhMuc", addCategoryButton);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.REFRESH, "lamMoiDanhMuc", refreshButton);
   }
 
   /**
@@ -280,7 +258,7 @@ public class CategoriesPage implements Page {
               dialog.setErrorMessage(result.thongBao());
             }
           } catch (Exception e) {
-            dialog.setErrorMessage("Lỗi xử lý: " + e.getMessage());
+            dialog.setErrorMessage("Không thể lưu danh mục. Vui lòng thử lại.");
           }
         }
       }.execute();
@@ -327,7 +305,7 @@ public class CategoriesPage implements Page {
               dialog.setErrorMessage(result.thongBao());
             }
           } catch (Exception e) {
-            dialog.setErrorMessage("Lỗi xử lý: " + e.getMessage());
+            dialog.setErrorMessage("Không thể lưu danh mục. Vui lòng thử lại.");
           }
         }
       }.execute();

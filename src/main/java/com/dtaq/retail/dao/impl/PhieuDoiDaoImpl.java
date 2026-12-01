@@ -221,12 +221,16 @@ public class PhieuDoiDaoImpl implements PhieuDoiDao {
           + " WHERE \"soSerial\" = ? AND \"trangThai\" = 'DA_BAN'";
 
   private static final String UPDATE_MAY_THAY_THE =
-      "UPDATE \"SanPham\" SET \"trangThai\" = 'DA_BAN'"
-          + " WHERE \"soSerial\" = ? AND \"trangThai\" = 'SAN_SANG_BAN'";
+      "UPDATE \"SanPham\" sp SET \"trangThai\" = 'DA_BAN'"
+          + " FROM \"DongSanPham\" dsp"
+          + " WHERE sp.\"maDongSP\" = dsp.\"maDongSP\""
+          + " AND sp.\"soSerial\" = ? AND sp.\"trangThai\" = 'SAN_SANG_BAN'"
+          + " AND dsp.\"trangThaiKinhDoanh\" = TRUE";
 
   private static final String UPDATE_HOAN_TAT =
       "UPDATE \"PhieuDoi\" SET \"trangThaiXuLyPhieu\" = 'HOAN_TAT', \"ngayHoanTat\" = ?"
-          + " WHERE \"maPhieuDoi\" = ? AND \"trangThaiXuLyPhieu\" = 'CHO_XU_LY'";
+          + " WHERE \"maPhieuDoi\" = ? AND \"trangThaiXuLyPhieu\" = 'CHO_XU_LY'"
+          + " AND \"trangThaiDuyet\" = 'DA_DUYET'";
 
   private final DataSource dataSource;
 

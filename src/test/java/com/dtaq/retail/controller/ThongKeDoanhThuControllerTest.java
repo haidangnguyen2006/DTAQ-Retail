@@ -81,7 +81,8 @@ class ThongKeDoanhThuControllerTest {
     assertEquals(1, baoCao.kpi().soPhieuDoiTra());
     assertEquals(3, baoCao.dongExcel().size(), "Excel lấy đúng các dòng đang hiển thị");
     double tongCot = baoCao.doanhThuTheoThoiGian().stream().mapToDouble(p -> p.valueMillions()).sum();
-    assertEquals(22.0, tongCot, 1e-9, "biểu đồ cột tính theo triệu đồng");
+    assertEquals(20.0, tongCot, 1e-9, "biểu đồ cột tính doanh thu trước thuế");
+    assertEquals(20_000_000L, baoCao.topDongSanPham().getFirst().amount());
   }
 
   @Test
@@ -97,6 +98,16 @@ class ThongKeDoanhThuControllerTest {
 
     assertEquals(List.of("Tủ lạnh", "Máy lọc"), slices.stream().map(s -> s.name()).toList());
     assertTrue(!slices.get(0).color().equals(slices.get(1).color()));
+  }
+
+  @Test
+  void phieuDoiKhongPhatSinhTienChiTinhVaoSoPhieu() {
+    tra = List.of(dong("DSP-1", "Tủ lạnh", "PD-1", "0", "0"));
+
+    BaoCao baoCao = controller.xem(KY, 1);
+
+    assertEquals(1, baoCao.kpi().soPhieuDoiTra());
+    assertTrue(baoCao.dongExcel().isEmpty());
   }
 
   @Test

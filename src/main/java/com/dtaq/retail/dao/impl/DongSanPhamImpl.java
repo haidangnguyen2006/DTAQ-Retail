@@ -70,6 +70,11 @@ public final class DongSanPhamImpl implements DongSanPhamDao {
           + " \"donGiaBanTruocThue\" = ?, \"trangThaiKinhDoanh\" = ?, \"ngayCapNhapCuoi\" = CURRENT_DATE"
           + " WHERE \"maDongSP\" = ?";
 
+  private static final String UPDATE_THONG_TIN_CO_BAN =
+      "UPDATE \"DongSanPham\" SET \"tenDongSP\" = ?, \"maDanhMuc\" = ?, \"donViTinh\" = ?,"
+          + " \"trangThaiKinhDoanh\" = ?, \"ngayCapNhapCuoi\" = CURRENT_DATE"
+          + " WHERE \"maDongSP\" = ?";
+
   private static final String UPDATE_SO_LUONG_TON =
       "UPDATE \"DongSanPham\" SET \"soLuongTon\" = ? WHERE \"maDongSP\" = ?";
 
@@ -184,6 +189,25 @@ public final class DongSanPhamImpl implements DongSanPhamDao {
       statement.setBigDecimal(5, dongSanPham.donGiaBanTruocThue());
       statement.setBoolean(6, dongSanPham.trangThaiKinhDoanh());
       statement.setString(7, dongSanPham.maDongSP());
+      int affected = statement.executeUpdate();
+      if (affected != 1) {
+        throw new DataAccessException("Không thể cập nhật dòng sản phẩm " + dongSanPham.maDongSP());
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể cập nhật dòng sản phẩm " + dongSanPham.maDongSP(), e);
+    }
+  }
+
+  @Override
+  public void updateThongTinCoBan(DongSanPham dongSanPham) {
+    Objects.requireNonNull(dongSanPham, "dongSanPham");
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(UPDATE_THONG_TIN_CO_BAN)) {
+      statement.setString(1, dongSanPham.tenDongSP());
+      statement.setString(2, dongSanPham.danhMucSanPham().maDanhMuc());
+      statement.setString(3, dongSanPham.donViTinh());
+      statement.setBoolean(4, dongSanPham.trangThaiKinhDoanh());
+      statement.setString(5, dongSanPham.maDongSP());
       int affected = statement.executeUpdate();
       if (affected != 1) {
         throw new DataAccessException("Không thể cập nhật dòng sản phẩm " + dongSanPham.maDongSP());

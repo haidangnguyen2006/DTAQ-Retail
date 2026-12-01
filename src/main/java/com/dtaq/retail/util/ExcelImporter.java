@@ -316,11 +316,11 @@ public final class ExcelImporter {
       case CHUOI:
         return chuoi;
       case SO_NGUYEN:
-        return docSoNguyen(o, chuoi, cot, soDong, loi);
+        return docSoNguyen(o, chuoi, cot, soDong, danhGia, loi);
       case SO_THAP_PHAN:
-        return docSoThapPhan(o, chuoi, cot, soDong, loi);
+        return docSoThapPhan(o, chuoi, cot, soDong, danhGia, loi);
       case NGAY:
-        return docNgay(o, chuoi, cot, soDong, loi);
+        return docNgay(o, chuoi, cot, soDong, danhGia, loi);
       case LOGIC:
         return docLogic(o, chuoi, cot, soDong, loi);
       case ENUM:
@@ -331,8 +331,8 @@ public final class ExcelImporter {
   }
 
   private static Long docSoNguyen(
-      Cell o, String chuoi, CotNhap cot, int soDong, List<ImportError> loi) {
-    Double so = docSo(o);
+      Cell o, String chuoi, CotNhap cot, int soDong, FormulaEvaluator danhGia, List<ImportError> loi) {
+    Double so = docSo(o, danhGia);
     if (so != null) {
       if (so != Math.rint(so) || so < Long.MIN_VALUE || so > Long.MAX_VALUE) {
         themLoi(
@@ -355,8 +355,8 @@ public final class ExcelImporter {
   }
 
   private static BigDecimal docSoThapPhan(
-      Cell o, String chuoi, CotNhap cot, int soDong, List<ImportError> loi) {
-    Double so = docSo(o);
+      Cell o, String chuoi, CotNhap cot, int soDong, FormulaEvaluator danhGia, List<ImportError> loi) {
+    Double so = docSo(o, danhGia);
     if (so != null) {
       if (!Double.isFinite(so)) {
         themLoi(
@@ -369,6 +369,19 @@ public final class ExcelImporter {
         return null;
       }
       return BigDecimal.valueOf(so);
+    }
+    // Chặn chuỗi phân cách hàng nghìn bằng dấu phẩy (ví dụ "500,000", "1,000,000") tránh sai 1.000x.
+    if (chuoi.indexOf(',') != chuoi.lastIndexOf(',')
+        || (chuoi.contains(",") && chuoi.contains("."))
+        || chuoi.matches(".*,\\d{3}.*")) {
+      themLoi(
+          loi,
+          new ImportError(
+              soDong,
+              cot.tieuDe(),
+              "SAI_KIEU",
+              "Số không hợp lệ (không dùng dấu phẩy phân cách hàng nghìn): " + rutGon(chuoi)));
+      return null;
     }
     try {
       return new BigDecimal(chuoi.replace(',', '.'));
@@ -388,33 +401,59 @@ public final class ExcelImporter {
    * Đọc giá trị số từ ô kiểu số hoặc ô công thức trả về số; trả {@code null} nếu ô không phải số
    * hoặc đã được định dạng ngày (khi đó cột kiểu ngày sẽ xử lý).
    */
-  private static Double docSo(Cell o) {
+  private static Double docSo(Cell o, FormulaEvaluator danhGia) {
     if (o == null) {
       return null;
     }
     CellType kieu = o.getCellType();
-    if (kieu != CellType.NUMERIC && kieu != CellType.FORMULA) {
-      return null;
-    }
-    if (DateUtil.isCellDateFormatted(o)) {
-      return null;
-    }
-    try {
+    if (kieu == CellType.NUMERIC) {
+      if (DateUtil.isCellDateFormatted(o)) {
+        return null;
+      }
       return o.getNumericCellValue();
-    } catch (IllegalStateException e) {
-      return null;
     }
+    if (kieu == CellType.FORMULA) {
+      try {
+        org.apache.poi.ss.usermodel.CellValue giaTri = danhGia.evaluate(o);
+        if (giaTri == null || giaTri.getCellType() != CellType.NUMERIC) {
+          return null;
+        }
+        if (laDinhDangNgay(o)) {
+          return null;
+        }
+        return giaTri.getNumberValue();
+      } catch (RuntimeException e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  private static boolean laDinhDangNgay(Cell o) {
+    org.apache.poi.ss.usermodel.ExcelNumberFormat nf =
+        org.apache.poi.ss.usermodel.ExcelNumberFormat.from(o, null);
+    return nf != null && DateUtil.isADateFormat(nf);
   }
 
   private static LocalDate docNgay(
-      Cell o, String chuoi, CotNhap cot, int soDong, List<ImportError> loi) {
-    if (o != null
-        && (o.getCellType() == CellType.NUMERIC || o.getCellType() == CellType.FORMULA)
-        && DateUtil.isCellDateFormatted(o)) {
-      try {
-        return o.getLocalDateTimeCellValue().toLocalDate();
-      } catch (IllegalStateException e) {
-        // Rơi xuống nhánh đọc chuỗi bên dưới.
+      Cell o, String chuoi, CotNhap cot, int soDong, FormulaEvaluator danhGia, List<ImportError> loi) {
+    if (o != null) {
+      CellType kieu = o.getCellType();
+      if (kieu == CellType.NUMERIC && DateUtil.isCellDateFormatted(o)) {
+        try {
+          return o.getLocalDateTimeCellValue().toLocalDate();
+        } catch (IllegalStateException e) {
+          // Rơi xuống nhánh đọc chuỗi bên dưới.
+        }
+      } else if (kieu == CellType.FORMULA && laDinhDangNgay(o)) {
+        try {
+          org.apache.poi.ss.usermodel.CellValue giaTri = danhGia.evaluate(o);
+          if (giaTri != null && giaTri.getCellType() == CellType.NUMERIC) {
+            return DateUtil.getLocalDateTime(giaTri.getNumberValue()).toLocalDate();
+          }
+        } catch (RuntimeException e) {
+          // Rơi xuống nhánh đọc chuỗi bên dưới.
+        }
       }
     }
     try {

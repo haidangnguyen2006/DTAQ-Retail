@@ -151,7 +151,8 @@ public final class BackupController {
    */
   private static NhanVien yeuCauQuanLy() {
     return CurrentSession.get()
-        .filter(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong()
+            && nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
         .orElseThrow(() -> new SecurityException(LOI_QUYEN));
   }
 

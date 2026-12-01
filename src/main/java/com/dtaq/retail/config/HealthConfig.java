@@ -78,8 +78,8 @@ public final class HealthConfig {
 
   private static final String MAC_DINH_BANG_COT_LOI = String.join(",", List.of(
       "NhanVien", "KhachHang", "DanhMucSanPham", "NhaCungCap", "DongSanPham", "SanPham",
-      "KhuyenMai", "HoaDon", "ChiTietHoaDon", "PhieuTra", "ChiTietPhieuTra", "PhieuDoi",
-      "ChiTietPhieuDoi", "SanPhamLoi"));
+      "KhuyenMai", "ChiTietKhuyenMai", "HoaDon", "ChiTietHoaDon", "PhieuTra", "ChiTietPhieuTra",
+      "PhieuDoi", "ChiTietPhieuDoi", "SanPhamLoi"));
 
   private static final Pattern TEN_BANG = Pattern.compile("[A-Za-z][A-Za-z0-9]*");
 
@@ -320,7 +320,7 @@ public final class HealthConfig {
     try (Reader reader = new InputStreamReader(Files.newInputStream(path), StandardCharsets.UTF_8)) {
       properties.load(reader);
       log.info("Đã nạp cấu hình sức khỏe từ {}", path.toAbsolutePath());
-    } catch (IOException e) {
+    } catch (IOException | IllegalArgumentException e) {
       log.warn("Không nạp được cấu hình sức khỏe từ {}: {}",
           path.toAbsolutePath(), e.getMessage());
     }

@@ -5,7 +5,9 @@ import com.zaxxer.hikari.HikariDataSource;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.util.Properties;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -103,7 +105,15 @@ public final class ConnectDB {
    * khác sử dụng. Lỗi thiếu quyền hoặc phiên bản PostgreSQL không hỗ trợ chỉ được ghi cảnh báo.
    */
   public static void terminateOtherConnections() {
-    try (Connection connection = dataSource().getConnection();
+    Properties cauHinh = new Properties();
+    cauHinh.setProperty("user", DbConfig.username());
+    String matKhau = DbConfig.password();
+    if (matKhau != null) {
+      cauHinh.setProperty("password", matKhau);
+    }
+    cauHinh.setProperty("connectTimeout", "5");
+    cauHinh.setProperty("socketTimeout", "5");
+    try (Connection connection = DriverManager.getConnection(DbConfig.jdbcUrl(), cauHinh);
         PreparedStatement statement = connection.prepareStatement(SQL_NGAT_KET_NOI)) {
       statement.execute();
     } catch (Exception e) {

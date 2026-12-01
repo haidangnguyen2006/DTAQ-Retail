@@ -6,10 +6,14 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.Reader;
 import java.math.BigDecimal;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -32,6 +36,8 @@ public final class HoaDonTamFileDaoImpl implements HoaDonTamDao {
 
   private static final String DUOI_TEP = ".properties";
   private static final String TIEN_TO = "HDT";
+  private static final String TEP_BO_DEM = ".counter";
+  private static final String TEP_KHOA = ".lock";
 
   private final Path thuMuc;
   private final Clock dongHo;
@@ -80,20 +86,61 @@ public final class HoaDonTamFileDaoImpl implements HoaDonTamDao {
         throw new IllegalArgumentException("Hóa đơn tạm thiếu mã dòng sản phẩm");
       }
     }
-    String maTam = (banTam.maTam() == null || banTam.maTam().isBlank())
-        ? sinhMa()
-        : banTam.maTam();
-    HoaDonTam daLuu = new HoaDonTam(
-        maTam,
-        banTam.maNV(),
-        banTam.tenNhanVien(),
-        banTam.maKH(),
-        banTam.tenKhachHang(),
-        banTam.sdtKhachHang(),
-        LocalDateTime.now(dongHo).withNano(0),
-        List.copyOf(banTam.dongHang()));
-    ghi(daLuu);
-    return daLuu;
+    return giuKhoaThuMuc("Không thể lưu hóa đơn tạm", () -> {
+      String maTam = chonMaDeLuu(banTam);
+      HoaDonTam daLuu = new HoaDonTam(
+          maTam,
+          banTam.maNV(),
+          banTam.tenNhanVien(),
+          banTam.maKH(),
+          banTam.tenKhachHang(),
+          banTam.sdtKhachHang(),
+          LocalDateTime.now(dongHo).withNano(0),
+          List.copyOf(banTam.dongHang()));
+      capNhatBoDemTuMa(maTam);
+      ghi(daLuu);
+      return daLuu;
+    });
+  }
+
+  @FunctionalInterface
+  private interface ThaoTacTep<T> {
+    T chay() throws IOException;
+  }
+
+  private <T> T giuKhoaThuMuc(String thongBao, ThaoTacTep<T> thaoTac) {
+    synchronized (HoaDonTamFileDaoImpl.class) {
+      try {
+        Files.createDirectories(thuMuc);
+        try (FileChannel kenhKhoa = FileChannel.open(
+            thuMuc.resolve(TEP_KHOA), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            FileLock ignored = kenhKhoa.lock()) {
+          return thaoTac.chay();
+        }
+      } catch (IOException e) {
+        throw new DataAccessException(thongBao, e);
+      }
+    }
+  }
+
+  private String chonMaDeLuu(HoaDonTam banTam) throws IOException {
+    String maYeuCau = banTam.maTam();
+    if (maYeuCau == null || maYeuCau.isBlank()) {
+      return sinhMa();
+    }
+    Path tepDich = duongDanTepHopLe(maYeuCau);
+    // Phòng vệ lớp hai: nếu tệp mang mã này đang thuộc nhân viên khác thì cấp mã mới, không ghi đè.
+    if (Files.isRegularFile(tepDich)) {
+      try {
+        HoaDonTam hienCo = doc(tepDich);
+        if (hienCo.maNV() != null && !banTam.maNV().equals(hienCo.maNV())) {
+          return sinhMa();
+        }
+      } catch (IOException | RuntimeException ignored) {
+        return sinhMa();
+      }
+    }
+    return maYeuCau;
   }
 
   @Override
@@ -129,7 +176,7 @@ public final class HoaDonTamFileDaoImpl implements HoaDonTamDao {
     if (maTam == null || maTam.isBlank()) {
       return Optional.empty();
     }
-    Path tep = thuMuc.resolve(maTam + DUOI_TEP);
+    Path tep = duongDanTepHopLe(maTam);
     if (!Files.exists(tep)) {
       return Optional.empty();
     }
@@ -141,27 +188,44 @@ public final class HoaDonTamFileDaoImpl implements HoaDonTamDao {
   }
 
   @Override
+  public boolean nhanNeuKhongDoi(HoaDonTam banDaDoc) {
+    Objects.requireNonNull(banDaDoc, "banDaDoc");
+    Path tep = duongDanTepHopLe(banDaDoc.maTam());
+    return giuKhoaThuMuc("Không thể mở hóa đơn tạm", () -> {
+      if (!Files.isRegularFile(tep) || !banDaDoc.equals(doc(tep))) {
+        return false;
+      }
+      // Bản tạm cũ có thể đã được tạo trước khi có tệp bộ đếm.
+      capNhatBoDemTuMa(banDaDoc.maTam());
+      return Files.deleteIfExists(tep);
+    });
+  }
+
+  @Override
   public void xoa(String maTam) {
-    if (maTam == null || maTam.isBlank()) {
+    if (maTam == null || maTam.isBlank() || !laMaAnToan(maTam) || !Files.isDirectory(thuMuc)) {
       return;
     }
-    try {
-      Files.deleteIfExists(thuMuc.resolve(maTam + DUOI_TEP));
-    } catch (IOException e) {
-      throw new DataAccessException("Không thể xóa hóa đơn tạm " + maTam, e);
-    }
+    Path tep = duongDanTepHopLe(maTam);
+    giuKhoaThuMuc("Không thể xóa hóa đơn tạm " + maTam, () -> {
+      if (Files.exists(tep)) {
+        capNhatBoDemTuMa(maTam);
+      }
+      return Files.deleteIfExists(tep);
+    });
   }
 
   /**
    * Sinh mã hóa đơn tạm theo quy ước {@code HDT-YYYY-NNNNNN}.
    *
-   * <p>Mã được sinh ở tầng ứng dụng bằng cách quét các tệp hiện có của năm hiện tại và
-   * lấy số thứ tự lớn nhất cộng một; không dùng sequence của cơ sở dữ liệu.
+   * <p>Số thứ tự luôn tăng đơn điệu dựa trên cả tệp {@code .counter} lẫn các tệp hiện có trong thư
+   * mục, nên mã đã xóa (ví dụ khi nhân viên A mở lại bản tạm) không bao giờ được cấp lại cho nhân
+   * viên B.
    */
   private String sinhMa() {
     int nam = LocalDateTime.now(dongHo).getYear();
     String tienTo = TIEN_TO + "-" + nam + "-";
-    long soLonNhat = 0;
+    long soLonNhat = docBoDem(nam);
     if (Files.isDirectory(thuMuc)) {
       try (Stream<Path> luong = Files.list(thuMuc)) {
         for (Path tep : luong.filter(HoaDonTamFileDaoImpl::laTepHoaDon).toList()) {
@@ -180,11 +244,121 @@ public final class HoaDonTamFileDaoImpl implements HoaDonTamDao {
         throw new DataAccessException("Không thể đọc thư mục hóa đơn tạm", e);
       }
     }
-    return String.format("%s-%d-%06d", TIEN_TO, nam, soLonNhat + 1);
+    long tiepTheo = soLonNhat + 1;
+    return String.format("%s-%d-%06d", TIEN_TO, nam, tiepTheo);
+  }
+
+  private long docBoDem(int nam) {
+    Path tep = thuMuc.resolve(TEP_BO_DEM);
+    if (!Files.isRegularFile(tep)) {
+      return 0L;
+    }
+    Properties props = new Properties();
+    try (Reader reader = Files.newBufferedReader(tep, StandardCharsets.UTF_8)) {
+      props.load(reader);
+      String val = props.getProperty(Integer.toString(nam));
+      return val == null || val.isBlank() ? 0L : Math.max(0L, Long.parseLong(val.trim()));
+    } catch (IOException | IllegalArgumentException e) {
+      log.warn("Không đọc được bộ đếm hóa đơn tạm: {}", e.getMessage());
+      return 0L;
+    }
+  }
+
+  private void ghiBoDem(int nam, long giaTri) {
+    Path tep = thuMuc.resolve(TEP_BO_DEM);
+    Properties props = new Properties();
+    if (Files.isRegularFile(tep)) {
+      try (Reader reader = Files.newBufferedReader(tep, StandardCharsets.UTF_8)) {
+        props.load(reader);
+      } catch (IOException | IllegalArgumentException ignored) {
+        // Ghi lại bộ đếm mới nếu tệp cũ hỏng.
+      }
+    }
+    String khoa = Integer.toString(nam);
+    long hienCo = 0L;
+    try {
+      String cu = props.getProperty(khoa);
+      if (cu != null && !cu.isBlank()) {
+        hienCo = Long.parseLong(cu.trim());
+      }
+    } catch (NumberFormatException ignored) {
+      hienCo = 0L;
+    }
+    if (giaTri <= hienCo && Files.isRegularFile(tep)) {
+      return;
+    }
+    props.setProperty(khoa, Long.toString(Math.max(hienCo, giaTri)));
+    Path tepTam = null;
+    try {
+      tepTam = Files.createTempFile(thuMuc, ".counter", ".tmp");
+      try (BufferedWriter writer = Files.newBufferedWriter(tepTam, StandardCharsets.UTF_8)) {
+        props.store(writer, null);
+      }
+      diChuyenAnToan(tepTam, tep);
+    } catch (IOException e) {
+      throw new DataAccessException("Không thể ghi bộ đếm hóa đơn tạm", e);
+    } finally {
+      if (tepTam != null) {
+        try {
+          Files.deleteIfExists(tepTam);
+        } catch (IOException ignored) {
+          // Bỏ qua lỗi xóa tệp tạm.
+        }
+      }
+    }
+  }
+
+  private void capNhatBoDemTuMa(String maTam) {
+    if (maTam == null || !maTam.startsWith(TIEN_TO + "-")) {
+      return;
+    }
+    String[] phan = maTam.split("-");
+    if (phan.length != 3) {
+      return;
+    }
+    try {
+      int nam = Integer.parseInt(phan[1]);
+      long so = Long.parseLong(phan[2]);
+      if (so > 0) {
+        ghiBoDem(nam, so);
+      }
+    } catch (NumberFormatException ignored) {
+      // Bỏ qua mã không theo mẫu số.
+    }
+  }
+
+  private Path duongDanTepHopLe(String maTam) {
+    if (!laMaAnToan(maTam)) {
+      throw new IllegalArgumentException("Mã hóa đơn tạm không hợp lệ: " + maTam);
+    }
+    Path goc = thuMuc.toAbsolutePath().normalize();
+    Path tepDich = goc.resolve(maTam + DUOI_TEP).normalize();
+    if (!goc.equals(tepDich.getParent())) {
+      throw new IllegalArgumentException("Mã hóa đơn tạm không hợp lệ: " + maTam);
+    }
+    return thuMuc.resolve(maTam + DUOI_TEP);
+  }
+
+  private static boolean laMaAnToan(String maTam) {
+    return maTam != null
+        && !maTam.isBlank()
+        && !maTam.contains("/")
+        && !maTam.contains("\\")
+        && !maTam.contains("..");
+  }
+
+  private static void diChuyenAnToan(Path tepTam, Path tepDich) throws IOException {
+    try {
+      Files.move(tepTam, tepDich,
+          StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    } catch (AtomicMoveNotSupportedException e) {
+      Files.move(tepTam, tepDich, StandardCopyOption.REPLACE_EXISTING);
+    }
   }
 
   private void ghi(HoaDonTam hoaDon) {
-    Path tepDich = thuMuc.resolve(hoaDon.maTam() + DUOI_TEP);
+    Path tepDich = duongDanTepHopLe(hoaDon.maTam());
+    Path tepTam = null;
     try {
       Files.createDirectories(thuMuc);
       Properties thuocTinh = new Properties();
@@ -206,14 +380,21 @@ public final class HoaDonTamFileDaoImpl implements HoaDonTamDao {
         dat(thuocTinh, goc + "thueSuat", chuoiSo(dong.thueSuat()));
         chiSo++;
       }
-      Path tepTam = Files.createTempFile(thuMuc, hoaDon.maTam(), ".tmp");
+      tepTam = Files.createTempFile(thuMuc, hoaDon.maTam(), ".tmp");
       try (BufferedWriter writer = Files.newBufferedWriter(tepTam, StandardCharsets.UTF_8)) {
         thuocTinh.store(writer, null);
       }
-      Files.move(tepTam, tepDich,
-          StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      diChuyenAnToan(tepTam, tepDich);
     } catch (IOException e) {
       throw new DataAccessException("Không thể lưu hóa đơn tạm " + hoaDon.maTam(), e);
+    } finally {
+      if (tepTam != null) {
+        try {
+          Files.deleteIfExists(tepTam);
+        } catch (IOException ignored) {
+          // Bỏ qua lỗi dọn tệp tạm.
+        }
+      }
     }
   }
 

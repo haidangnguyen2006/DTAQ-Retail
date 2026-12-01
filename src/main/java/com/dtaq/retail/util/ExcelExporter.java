@@ -138,10 +138,8 @@ public final class ExcelExporter {
       } else if (giaTri instanceof BigDecimal so) {
         o.setCellValue(so.doubleValue());
         o.setCellStyle(kieuSo);
-      } else if (giaTri instanceof Long
-          || giaTri instanceof Integer
-          || giaTri instanceof Short) {
-        o.setCellValue(((Number) giaTri).doubleValue());
+      } else if (giaTri instanceof Number so) {
+        o.setCellValue(so.doubleValue());
         o.setCellStyle(kieuSo);
       } else if (giaTri instanceof LocalDate ngay) {
         o.setCellValue(LocalDateTime.of(ngay, LocalTime.MIDNIGHT));
@@ -149,9 +147,20 @@ public final class ExcelExporter {
       } else if (giaTri instanceof Boolean co) {
         o.setCellValue(co);
       } else {
-        o.setCellValue(String.valueOf(giaTri));
+        o.setCellValue(anToanChuoi(String.valueOf(giaTri)));
       }
     }
+  }
+
+  private static String anToanChuoi(String chuoi) {
+    if (chuoi == null || chuoi.isEmpty()) {
+      return "";
+    }
+    char dau = chuoi.charAt(0);
+    if (dau == '=' || dau == '+' || dau == '-' || dau == '@' || dau == '\t' || dau == '\r') {
+      return "'" + chuoi;
+    }
+    return chuoi;
   }
 
   private static String chuoiDoDai(Object giaTri) {
@@ -210,6 +219,7 @@ public final class ExcelExporter {
     if (ten.isEmpty()) {
       return "Bao cao";
     }
-    return ten.length() > TEN_SHEET_TOI_DA ? ten.substring(0, TEN_SHEET_TOI_DA) : ten;
+    String anToan = org.apache.poi.ss.util.WorkbookUtil.createSafeSheetName(ten);
+    return anToan.isBlank() ? "Bao cao" : anToan;
   }
 }

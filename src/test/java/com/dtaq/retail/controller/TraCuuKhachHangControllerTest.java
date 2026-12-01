@@ -86,6 +86,21 @@ class TraCuuKhachHangControllerTest {
   }
 
   @Test
+  @DisplayName("Duyệt khách hàng theo từng trang đúng thứ tự mã và chặn sai quyền")
+  void danhSachTrangPhanTrangTheoMaVaChanSaiQuyen() {
+    var trang1 = controller.danhSachTrang(0, 1);
+    assertEquals(2, trang1.tongSo());
+    assertEquals(List.of(AN), trang1.dong());
+
+    var trang2 = controller.danhSachTrang(1, 1);
+    assertEquals(2, trang2.tongSo());
+    assertEquals(List.of(BINH), trang2.dong());
+
+    dangNhap(LoaiQuyen.NHAN_VIEN_QUAN_LY);
+    assertThrows(SecurityException.class, () -> controller.danhSachTrang(0, 5));
+  }
+
+  @Test
   @DisplayName("Nhân viên quản lý hoặc chưa đăng nhập không tra cứu được")
   void chanSaiQuyen() {
     dangNhap(LoaiQuyen.NHAN_VIEN_QUAN_LY);

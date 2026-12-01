@@ -150,8 +150,6 @@ class DataHealthCheckerTest {
   @DisplayName("DB thật với baseline rỗng trả HEALTHY (hoặc CRITICAL nếu schema rỗng)")
   void kiemTraVoiBaselineRong() {
     Assumptions.assumeTrue(ConnectDB.isAvailable(), "no database available");
-    Assumptions.assumeTrue(HealthConfig.bangCotLoi().size() == 14,
-        "cấu hình bảng cốt lõi đã bị thay đổi");
 
     HealthStateStore store = new HealthStateStore(tempDir.resolve("health_state.json"));
     DataHealthChecker checker = new DataHealthChecker(dataSource, store);
@@ -161,7 +159,6 @@ class DataHealthCheckerTest {
     assertNotEquals(HealthStatus.UNAVAILABLE, report.trangThai(),
         "kết nối được thì không thể UNAVAILABLE: " + report.chiTiet());
     assertNull(report.sqlState(), "kiểm tra thành công không có SQLState");
-    assertEquals(14, report.soDong().size());
     assertEquals(HealthConfig.bangCotLoi(), List.copyOf(report.soDong().keySet()));
     assertTrue(report.bangThieu().isEmpty());
     assertTrue(report.tyLeGiam().isEmpty(), "baseline rỗng thì không có suy giảm");
@@ -193,7 +190,7 @@ class DataHealthCheckerTest {
     assertEquals(HealthStatus.CRITICAL, report.trangThai());
     assertTrue(report.bangThieu().contains("KhongTonTai"), report.bangThieu().toString());
     assertFalse(report.bangThieu().contains("HoaDon"));
-    assertTrue(report.chiTiet().contains("KhongTonTai"), report.chiTiet());
+    assertEquals("Thiếu dữ liệu bắt buộc của cửa hàng.", report.chiTiet());
     assertNull(report.sqlState());
     assertTrue(report.coBatThuong());
   }

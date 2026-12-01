@@ -37,7 +37,12 @@ public final class MailConfig {
 
   /** Returns the SMTP port, falling back to the default when the configured value is invalid. */
   public static int port() {
-    return intValue("DTAQ_SMTP_PORT", DEFAULT_PORT);
+    int port = intValue("DTAQ_SMTP_PORT", DEFAULT_PORT);
+    if (port <= 0 || port > 65535) {
+      log.warn("Invalid DTAQ_SMTP_PORT value ({}); using default {}", port, DEFAULT_PORT);
+      return DEFAULT_PORT;
+    }
+    return port;
   }
 
   /** Returns the SMTP account name. */
@@ -72,7 +77,12 @@ public final class MailConfig {
 
   /** Returns the SMTP connection and read timeout in milliseconds. */
   public static int timeoutMs() {
-    return intValue("DTAQ_SMTP_TIMEOUT_MS", DEFAULT_TIMEOUT_MS);
+    int timeout = intValue("DTAQ_SMTP_TIMEOUT_MS", DEFAULT_TIMEOUT_MS);
+    if (timeout <= 0) {
+      log.warn("Invalid DTAQ_SMTP_TIMEOUT_MS value ({}); using default {}", timeout, DEFAULT_TIMEOUT_MS);
+      return DEFAULT_TIMEOUT_MS;
+    }
+    return timeout;
   }
 
   /** Returns true when both the SMTP account name and password are provided. */
@@ -126,7 +136,7 @@ public final class MailConfig {
     }
     try (Reader reader = new InputStreamReader(Files.newInputStream(path), StandardCharsets.UTF_8)) {
       properties.load(reader);
-    } catch (IOException e) {
+    } catch (IOException | IllegalArgumentException e) {
       log.warn("Failed to load mail configuration from {}: {}", path.toAbsolutePath(), e.getMessage());
     }
     return properties;

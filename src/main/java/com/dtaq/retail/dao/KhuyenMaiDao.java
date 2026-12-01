@@ -4,7 +4,9 @@ import com.dtaq.retail.entity.KhuyenMai;
 import com.dtaq.retail.entity.DongSanPham;
 import com.dtaq.retail.exception.DataAccessException;
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -119,4 +121,17 @@ public interface KhuyenMaiDao {
    * @return {@code true} nếu bị chồng lấn thời gian với chương trình đang áp dụng khác, ngược lại {@code false}
    */
   boolean existsChongLan(String maDongSP, LocalDate ngayBatDau, LocalDate ngayKetThuc, String excludeMaKM);
+
+  /** Khóa các dòng theo thứ tự cố định trong giao dịch kiểm tra và ghi khuyến mãi. */
+  default void khoaDongApDung(Connection ketNoi, Collection<String> maDongs) throws SQLException {}
+
+  /** Kiểm tra chồng lấn trên kết nối/giao dịch sẵn có để tránh mở thêm kết nối lồng nhau. */
+  default boolean existsChongLan(
+      Connection ketNoi,
+      String maDongSP,
+      LocalDate ngayBatDau,
+      LocalDate ngayKetThuc,
+      String excludeMaKM) {
+    return existsChongLan(maDongSP, ngayBatDau, ngayKetThuc, excludeMaKM);
+  }
 }

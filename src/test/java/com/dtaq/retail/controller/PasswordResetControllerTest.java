@@ -11,6 +11,7 @@ import com.dtaq.retail.entity.LoaiQuyen;
 import com.dtaq.retail.entity.NhanVien;
 import com.dtaq.retail.exception.MailDeliveryException;
 import com.dtaq.retail.util.Mailer;
+import com.dtaq.retail.util.OtpCodes;
 import com.dtaq.retail.util.PasswordHasher;
 import java.sql.Connection;
 import java.time.Clock;
@@ -84,7 +85,9 @@ class PasswordResetControllerTest {
     assertTrue(daGui.code().matches("\\d{6}"));
 
     PasswordResetDao.Ticket ticket = resetDao.tickets.get(MA_NV);
-    assertTrue(ticket.codeHash().matches("[0-9a-f]{64}"));
+    assertTrue(ticket.codeHash().startsWith("$2"));
+    assertTrue(OtpCodes.khop(daGui.code(), ticket.codeHash()));
+    assertNotEquals(OtpCodes.bam(daGui.code()), ticket.codeHash());
     assertNotEquals(daGui.code(), ticket.codeHash());
     assertEquals(0, ticket.soLanThu());
   }
@@ -311,8 +314,14 @@ class PasswordResetControllerTest {
     private String hashMoi;
 
     @Override
-    public void saveTicket(Ticket ticket) {
+    public boolean saveTicket(Ticket ticket) {
+      Ticket current = tickets.get(ticket.maNV());
+      if (current != null && current.lastSentAt().plus(OtpCodes.THOI_GIAN_CHO_GUI_LAI)
+          .isAfter(ticket.lastSentAt())) {
+        return false;
+      }
       tickets.put(ticket.maNV(), ticket);
+      return true;
     }
 
     @Override
@@ -321,29 +330,36 @@ class PasswordResetControllerTest {
     }
 
     @Override
-    public void updateAttempts(String maNV, int soLanThu) {
-      Ticket ticket = tickets.get(maNV);
-      if (ticket == null) {
-        return;
+    public int incrementAttempts(Ticket phieu) {
+      Ticket ticket = tickets.get(phieu.maNV());
+      if (ticket == null || !ticket.codeHash().equals(phieu.codeHash())
+          || ticket.soLanThu() >= OtpCodes.SO_LAN_THU_TOI_DA) {
+        return 0;
       }
-      tickets.put(maNV, new Ticket(
+      int soLanThu = ticket.soLanThu() + 1;
+      tickets.put(ticket.maNV(), new Ticket(
           ticket.maNV(),
           ticket.codeHash(),
           ticket.createdAt(),
           ticket.expiresAt(),
           soLanThu,
           ticket.lastSentAt()));
+      return soLanThu;
     }
 
     @Override
-    public void deleteTicket(String maNV) {
-      tickets.remove(maNV);
+    public void deleteTicket(Ticket ticket) {
+      tickets.computeIfPresent(ticket.maNV(), (id, current) ->
+          current.codeHash().equals(ticket.codeHash()) ? null : current);
     }
 
     @Override
-    public void consume(String maNV, String newPasswordHash) {
+    public boolean consume(Ticket ticket, String newPasswordHash, Instant now) {
+      if (!tickets.remove(ticket.maNV(), ticket)) {
+        return false;
+      }
       hashMoi = newPasswordHash;
-      tickets.remove(maNV);
+      return true;
     }
   }
 

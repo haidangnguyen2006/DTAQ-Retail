@@ -8,6 +8,8 @@ import com.dtaq.retail.entity.DongSanPham;
 import com.dtaq.retail.entity.NhaCungCap;
 import com.dtaq.retail.entity.SanPham;
 import com.dtaq.retail.entity.TrangThaiSanPham;
+import com.dtaq.retail.exception.DataAccessException;
+import com.dtaq.retail.util.TienUtil;
 import com.dtaq.retail.ui.component.Pagination;
 import com.dtaq.retail.ui.component.PagedLoader;
 import com.dtaq.retail.ui.format.NhanHienThi;
@@ -15,12 +17,14 @@ import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.DataTable;
 import com.dtaq.retail.ui.component.DatePicker;
 import com.dtaq.retail.ui.component.DtaqButton;
+import com.dtaq.retail.ui.component.ExcelFileChoosers;
 import com.dtaq.retail.ui.component.FormField;
 import com.dtaq.retail.ui.component.PageHeader;
 import com.dtaq.retail.ui.component.StatefulView;
 import com.dtaq.retail.ui.component.table.RowAction;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.io.File;
 import java.math.BigDecimal;
@@ -28,13 +32,14 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingWorker;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 import net.miginfocom.swing.MigLayout;
 
@@ -57,7 +62,7 @@ public final class ProductPage implements Page {
   private final FormField priceField = FormField.money("Giá nhập", "0");
   private final DatePicker dateField = new DatePicker("Ngày nhập kho");
   private final JComboBox<TrangThaiSanPham> statusBox = new JComboBox<>(TrangThaiSanPham.values());
-  private final DtaqButton importButton = DtaqButton.secondary("Import Excel", "upload");
+  private final DtaqButton importButton = DtaqButton.secondary("Nhập Excel", "upload");
   private final DtaqButton saveButton = DtaqButton.primary("Lưu máy", "save");
   private SanPham sanPhamDangSua;
 
@@ -89,9 +94,9 @@ public final class ProductPage implements Page {
     this.nhaCungCapDao = nhaCungCapDao;
     this.dongSanPhamDao = dongSanPhamDao;
     this.view = new JPanel(new MigLayout(
-        "fill, insets " + DtaqSpacing.PAGE_PADDING + ", gapy 16",
+        "fill, insets " + DtaqSpacing.PAGE_PADDING + ", gapy 12",
         "[grow]",
-        "[][grow]"));
+        "[][][grow]"));
 
     NhanHienThi.datNhan(supplierCombo, NhaCungCap::tenNCC, "Chọn nhà cung cấp");
     NhanHienThi.datNhan(productLineCombo, DongSanPham::tenDongSP, "Chọn dòng sản phẩm");
@@ -99,7 +104,7 @@ public final class ProductPage implements Page {
 
     PageHeader header = new PageHeader(
         "Quản lý sản phẩm",
-        "Thêm máy mới vào kho và đồng bộ số lượng tồn theo từng dòng sản phẩm.");
+        null);
     importButton.addActionListener(e -> importExcel());
     header.setTrailing(importButton, saveButton);
     view.add(header, "growx, wrap");
@@ -118,10 +123,11 @@ public final class ProductPage implements Page {
     form.add(dateField.field());
     form.add(statusField);
 
-    Card formCard = Card.standard();
+    Card formCard = Card.compact();
     formCard.setBody(form);
     view.add(formCard, "growx, wrap");
 
+    saveButton.setShortcutKey("Ctrl+S");
     saveButton.addActionListener(e -> luuMay());
     dataTable.setCodeColumn(0);
     dataTable.setMoneyColumn(4);
@@ -141,7 +147,9 @@ public final class ProductPage implements Page {
 
     JPanel filterRow = new JPanel(new MigLayout("fillx, insets 0", "[grow]12[]", "[bottom]"));
     filterRow.setOpaque(false);
+    searchField.setShortcut("F2");
     searchField.getTextField().addActionListener(e -> timKiem());
+    Shortcuts.bindClearOnEscape(searchField.getTextField(), this::timKiem);
     searchButton.addActionListener(e -> timKiem());
     filterRow.add(searchField, "growx");
     // Căn nút với ô nhập: FormField chừa 20px (khoảng cách + dòng thông báo) dưới ô nhập.
@@ -189,11 +197,27 @@ public final class ProductPage implements Page {
     }
   }
 
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.SAVE, "saveProduct", saveButton);
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshProducts", () -> {
+      if (daTimKiem && trang.daCoNguon()) {
+        trang.lamMoi();
+      } else {
+        timKiem();
+      }
+    });
+  }
+
   /** Lần đầu mở trang: nạp sẵn trang đầu ở luồng nền; các lần sau giữ nguyên dữ liệu đã nạp. */
   @Override
   public void onShow() {
     trang.chayNen(tableState::showLoading,
         loi -> tableState.showError("Không thể tải danh sách máy. Vui lòng thử lại."));
+    if (sanPhamDangSua == null) {
+      taiDuLieuThamChieu();
+    }
     if (!daTimKiem) {
       timKiem();
     }
@@ -244,7 +268,7 @@ public final class ProductPage implements Page {
     serialField.setText(sp.soSerial());
     chonTheoMa(supplierCombo, NhaCungCap::maNCC, sp.nhaCungCap().maNCC());
     chonTheoMa(productLineCombo, DongSanPham::maDongSP, sp.dongSanPham().maDongSP());
-    priceField.setText(sp.giaNhap().toPlainString());
+    priceField.setText(sp.giaNhap() == null ? "0" : TienUtil.lamTron(sp.giaNhap()).toPlainString());
     dateField.setDate(sp.ngayNhapKhoBanDau() == null ? LocalDate.now() : sp.ngayNhapKhoBanDau());
     statusBox.setSelectedItem(sp.trangThai());
     // Trạng thái máy đã có chỉ đổi qua bán hàng, đổi/trả, xử lý sản phẩm lỗi.
@@ -275,16 +299,13 @@ public final class ProductPage implements Page {
   }
 
   private void importExcel() {
-    JFileChooser chooser = new JFileChooser();
-    chooser.setDialogTitle("Chọn file Excel nhập sản phẩm");
-    chooser.setFileFilter(new FileNameExtensionFilter("Excel Workbook (*.xlsx)", "xlsx"));
-    chooser.setAcceptAllFileFilterUsed(false);
+    JFileChooser chooser = ExcelFileChoosers.taoHopThoaiNhap("Chọn tệp Excel nhập sản phẩm");
     if (chooser.showOpenDialog(view) != JFileChooser.APPROVE_OPTION) {
       return;
     }
     File file = chooser.getSelectedFile();
     if (file == null || !file.exists()) {
-      JOptionPane.showMessageDialog(view, "Vui lòng chọn file Excel hợp lệ.", "Import sản phẩm", JOptionPane.ERROR_MESSAGE);
+      JOptionPane.showMessageDialog(view, "Vui lòng chọn tệp Excel hợp lệ.", "Nhập sản phẩm", JOptionPane.ERROR_MESSAGE);
       return;
     }
 
@@ -304,23 +325,22 @@ public final class ProductPage implements Page {
             JOptionPane.showMessageDialog(
                 view,
                 ketQua.thongBao(),
-                "Import sản phẩm",
+                "Nhập sản phẩm",
                 JOptionPane.INFORMATION_MESSAGE);
             resetForm();
-            daTimKiem = true;
-            taiDanhSach();
+            timKiem();
           } else {
             JOptionPane.showMessageDialog(
                 view,
                 ketQua.thongBao(),
-                "Import sản phẩm",
+                "Nhập sản phẩm",
                 JOptionPane.ERROR_MESSAGE);
           }
         } catch (Exception ex) {
           JOptionPane.showMessageDialog(
               view,
-              "Không thể import file Excel. Vui lòng kiểm tra cấu trúc dữ liệu.",
-              "Import sản phẩm",
+              "Không thể nhập tệp Excel. Vui lòng kiểm tra cấu trúc dữ liệu.",
+              "Nhập sản phẩm",
               JOptionPane.ERROR_MESSAGE);
         }
       }
@@ -336,22 +356,30 @@ public final class ProductPage implements Page {
     LocalDate ngayNhap = dateField.getDate();
 
     SanPhamController.KetQua<SanPham> ketQua;
-    if (sanPhamDangSua != null) {
-      ketQua = controller.capNhat(
-          sanPhamDangSua.soSerial(),
-          maCua(supplierCombo, NhaCungCap::maNCC),
-          maCua(productLineCombo, DongSanPham::maDongSP),
-          BigDecimal.valueOf(priceField.getMoney()),
-          ngayNhap,
-          (TrangThaiSanPham) statusBox.getSelectedItem());
-    } else {
-      ketQua = controller.themMay(
-          serialField.getText(),
-          maCua(supplierCombo, NhaCungCap::maNCC),
-          maCua(productLineCombo, DongSanPham::maDongSP),
-          BigDecimal.valueOf(priceField.getMoney()),
-          ngayNhap,
-          (TrangThaiSanPham) statusBox.getSelectedItem());
+    try {
+      if (sanPhamDangSua != null) {
+        ketQua = controller.capNhat(
+            sanPhamDangSua.soSerial(),
+            maCua(supplierCombo, NhaCungCap::maNCC),
+            maCua(productLineCombo, DongSanPham::maDongSP),
+            BigDecimal.valueOf(priceField.getMoney()),
+            ngayNhap,
+            (TrangThaiSanPham) statusBox.getSelectedItem());
+      } else {
+        ketQua = controller.themMay(
+            serialField.getText(),
+            maCua(supplierCombo, NhaCungCap::maNCC),
+            maCua(productLineCombo, DongSanPham::maDongSP),
+            BigDecimal.valueOf(priceField.getMoney()),
+            ngayNhap,
+            (TrangThaiSanPham) statusBox.getSelectedItem());
+      }
+    } catch (SecurityException ex) {
+      serialField.setError(ex.getMessage());
+      return;
+    } catch (DataAccessException ex) {
+      serialField.setError(DataAccessException.thongBao(ex, "Không thể lưu thông tin máy"));
+      return;
     }
 
     if (ketQua.thanhCong()) {
