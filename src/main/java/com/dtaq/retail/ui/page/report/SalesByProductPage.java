@@ -347,8 +347,8 @@ public final class SalesByProductPage implements Page {
         .filter(row -> row.doanhSoSauDieuChinh().signum() > 0)
         .sorted(Comparator.comparing(ThongKeSanPhamDao.DongThongKe::doanhSoSauDieuChinh).reversed())
         .limit(6)
-        .map(row -> new BarChartPanel.BarPoint(nhanNgan(row.tenDongSP()),
-            row.doanhSoSauDieuChinh().movePointLeft(6).doubleValue()))
+        .map(row -> BarChartPanel.BarPoint.fromVnd(nhanNgan(row.tenDongSP()),
+            row.tenDongSP(), row.doanhSoSauDieuChinh()))
         .toList();
   }
 

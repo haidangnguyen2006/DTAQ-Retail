@@ -307,8 +307,8 @@ public final class SalesByEmployeePage implements Page {
     BigDecimal tong = ketQua.tongSauDieuChinh();
     trang.datDanhSach(dongHienThi);
     chart.setData(dongHienThi.stream().limit(SO_COT_BIEU_DO)
-        .map(d -> new BarChartPanel.BarPoint(PersonNames.shortName(d.hoTen()),
-            d.sauDieuChinh().doubleValue() / 1_000_000d))
+        .map(d -> BarChartPanel.BarPoint.fromVnd(PersonNames.shortName(d.hoTen()),
+            d.hoTen(), d.sauDieuChinh()))
         .toList());
 
     kpiSauDieuChinh.setValue(TienUtil.dinhDang(tong));

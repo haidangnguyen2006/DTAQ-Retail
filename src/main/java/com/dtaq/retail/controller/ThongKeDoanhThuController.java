@@ -7,6 +7,7 @@ import com.dtaq.retail.entity.LoaiQuyen;
 import com.dtaq.retail.session.CurrentSession;
 import com.dtaq.retail.ui.component.BarChartPanel;
 import com.dtaq.retail.ui.component.DonutChartPanel;
+import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.page.report.RevenueStatisticsPage.RevenueSummary;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.util.DateRange;
@@ -15,6 +16,7 @@ import java.io.File;
 import java.math.BigDecimal;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
@@ -30,6 +32,7 @@ import java.util.stream.Collectors;
 /** Điều phối thống kê doanh thu UC017 từ snapshot hóa đơn và phiếu trả. */
 public final class ThongKeDoanhThuController {
   private static final List<String> COT_EXCEL = List.of("Ngày", "Dòng sản phẩm", "Tiền hàng trước thuế (VND)", "Thuế (VND)", "Tổng thanh toán (VND)");
+  private static final DateTimeFormatter THANG_NAM = DateTimeFormatter.ofPattern("MM/yyyy");
   private final ThongKeDoanhThuDao doanhThuDao;
   private final HoaDonDao hoaDonDao;
 
@@ -108,10 +111,14 @@ public final class ThongKeDoanhThuController {
     for (DongDoanhThu r : rows) {
       gop.merge(mocNhom.apply(r.ngay()), r.truocThue(), BigDecimal::add);
     }
-    return gop.entrySet().stream().map(e -> new BarChartPanel.BarPoint(
-        nhom == 2 ? String.format("%02d/%d", e.getKey().getMonthValue(), e.getKey().getYear())
-            : nhom == 1 ? e.getKey().toString() : String.format("%02d/%02d", e.getKey().getDayOfMonth(), e.getKey().getMonthValue()),
-        e.getValue().movePointLeft(6).doubleValue())).toList();
+    return gop.entrySet().stream().map(e -> {
+      LocalDate moc = e.getKey();
+      return switch (nhom) {
+        case 1 -> BarChartPanel.BarPoint.fromVnd(moc.toString(), "Tuần từ " + moc.format(DateFormats.DATE), e.getValue());
+        case 2 -> BarChartPanel.BarPoint.fromVnd(moc.format(THANG_NAM), "Tháng " + moc.format(THANG_NAM), e.getValue());
+        default -> BarChartPanel.BarPoint.fromVnd(moc.format(DateFormats.DAY_MONTH), moc.format(DateFormats.DATE), e.getValue());
+      };
+    }).toList();
   }
 
   public void xuatExcel(File tep, BaoCao baoCao) {

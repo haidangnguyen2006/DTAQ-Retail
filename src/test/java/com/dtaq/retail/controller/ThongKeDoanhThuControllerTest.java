@@ -86,6 +86,23 @@ class ThongKeDoanhThuControllerTest {
   }
 
   @Test
+  void bieuDoCungCapKyDayDuVaSoTienChoTooltip() {
+    BigDecimal soTien = new BigDecimal("38912345");
+    ban = List.of(dong("DSP-1", "Tủ lạnh", null, soTien.toPlainString(), "0"));
+
+    var ngay = controller.xem(KY, 0).doanhThuTheoThoiGian().get(9);
+    var tuan = controller.xem(KY, 1).doanhThuTheoThoiGian().get(2);
+    var thang = controller.xem(KY, 2).doanhThuTheoThoiGian().getFirst();
+
+    assertEquals("10/03/2026", ngay.tooltipLabel());
+    assertEquals("Tuần từ 09/03/2026", tuan.tooltipLabel());
+    assertEquals("Tháng 03/2026", thang.tooltipLabel());
+    assertEquals(soTien, ngay.amountVnd());
+    assertEquals(soTien, tuan.amountVnd());
+    assertEquals(soTien, thang.amountVnd());
+  }
+
+  @Test
   @DisplayName("Biểu đồ tròn: tên dòng sản phẩm, bỏ dòng không còn doanh thu, mỗi phần một màu")
   void bieuDoTron() {
     ban = List.of(
