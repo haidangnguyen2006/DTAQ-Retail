@@ -65,6 +65,12 @@ public class DonutChartPanel extends JPanel {
     canvas.repaint();
   }
 
+  /** Đổi nhãn phụ đặt ở tâm vòng tròn (ví dụ "Trước thuế"). */
+  public void setTieuDeTong(String tieuDeTong) {
+    this.tieuDeTong = tieuDeTong == null ? "" : tieuDeTong;
+    canvas.repaint();
+  }
+
   private String dinhDang(long giaTri) {
     return donViSoLuong == null ? MoneyFormat.formatVnd(giaTri) : giaTri + " " + donViSoLuong;
   }
@@ -169,7 +175,8 @@ public class DonutChartPanel extends JPanel {
       for (DonutSlice s : slices) {
         acc += s.amount();
         if (target <= acc) {
-          return s.name() + ": " + dinhDang(s.amount());
+          double pct = s.amount() * 100.0 / totalAmount;
+          return s.name() + ": " + dinhDang(s.amount()) + " (" + String.format(VI, "%.1f%%", pct) + ")";
         }
       }
       return null;
@@ -224,10 +231,7 @@ public class DonutChartPanel extends JPanel {
       g2.setColor(DtaqColors.SURFACE);
       g2.fill(new Ellipse2D.Double(innerX, innerY, innerSize, innerSize));
 
-      String totalStr = donViSoLuong != null ? String.valueOf(totalAmount)
-          : (totalAmount >= 1_000_000)
-          ? (totalAmount / 1_000_000) + "M"
-          : MoneyFormat.format(totalAmount);
+      String totalStr = donViSoLuong != null ? String.valueOf(totalAmount) : formatCenterMoney(totalAmount);
       g2.setFont(DtaqFonts.DONUT_CENTER);
       g2.setColor(DtaqColors.TEXT);
       int cy = getHeight() / 2;
@@ -240,5 +244,29 @@ public class DonutChartPanel extends JPanel {
 
       g2.dispose();
     }
+  }
+
+  private static String formatCenterMoney(long amount) {
+    if (amount >= 1_000_000_000L) {
+      double ty = amount / 1_000_000_000.0;
+      return trimDecimal(String.format(VI, "%.2f", ty)) + " tỷ";
+    }
+    if (amount >= 1_000_000L) {
+      double tr = amount / 1_000_000.0;
+      return trimDecimal(String.format(VI, "%.1f", tr)) + " tr";
+    }
+    return MoneyFormat.format(amount);
+  }
+
+  private static String trimDecimal(String formatted) {
+    int comma = formatted.indexOf(',');
+    if (comma < 0) {
+      return formatted;
+    }
+    int end = formatted.length();
+    while (end > comma + 1 && formatted.charAt(end - 1) == '0') {
+      end--;
+    }
+    return end == comma + 1 ? formatted.substring(0, comma) : formatted.substring(0, end);
   }
 }

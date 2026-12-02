@@ -290,8 +290,13 @@ public final class DatePicker {
       nut.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
       nut.setMargin(new java.awt.Insets(4, 6, 4, 6));
       if (d.equals(dangChon)) {
-        nut.putClientProperty(FlatClientProperties.STYLE, "arc:999; background:" + DtaqStyles.hex(DtaqColors.PRIMARY)
-            + "; foreground:" + DtaqStyles.hex(DtaqColors.SURFACE) + "; borderWidth:0");
+        nut.putClientProperty(FlatClientProperties.STYLE, "arc:999; borderWidth:0"
+            + "; background:" + DtaqStyles.hex(DtaqColors.PRIMARY)
+            + "; foreground:" + DtaqStyles.hex(DtaqColors.SURFACE)
+            + "; hoverBackground:" + DtaqStyles.hex(DtaqColors.PRIMARY_SOFT)
+            + "; hoverForeground:" + DtaqStyles.hex(DtaqColors.TEXT)
+            + "; pressedBackground:" + DtaqStyles.hex(DtaqColors.PRIMARY_SOFT_2)
+            + "; pressedForeground:" + DtaqStyles.hex(DtaqColors.TEXT));
       } else {
         nut.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
         nut.setForeground(d.equals(homNay) ? DtaqColors.PRIMARY : DtaqColors.TEXT);
