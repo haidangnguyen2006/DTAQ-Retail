@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-11-20T03:53:56.406Z",
+        "reason": "Claude: Inter is the DTAQ app's typeface (flatlaf-fonts-inter in pom, DtaqFonts) and Figma's own plugin UI font; the Figma plugin panel matches both"
+      }
+    ]
+  }
+}
