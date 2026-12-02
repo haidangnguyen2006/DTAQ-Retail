@@ -73,6 +73,14 @@ public class SegmentedControl extends JPanel {
     return selectedIndex;
   }
 
+  @Override
+  public void setEnabled(boolean enabled) {
+    super.setEnabled(enabled);
+    for (JToggleButton button : buttons) {
+      button.setEnabled(enabled);
+    }
+  }
+
   public void setOnSelectionChange(Consumer<Integer> listener) {
     this.onSelectionChange = listener;
   }

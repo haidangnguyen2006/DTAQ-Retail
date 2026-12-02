@@ -18,6 +18,7 @@ import com.dtaq.retail.ui.component.DtaqButton;
 import com.dtaq.retail.ui.component.FormField;
 import com.dtaq.retail.ui.component.ModalDialog;
 import com.dtaq.retail.ui.component.PageHeader;
+import com.dtaq.retail.ui.page.invoice.InvoiceReceiptDialog;
 import com.dtaq.retail.ui.page.invoice.InvoiceTotals;
 import com.dtaq.retail.ui.page.backup.ProgressDialog;
 import com.dtaq.retail.ui.page.invoice.RetailInvoicePage;
@@ -39,6 +40,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
@@ -49,6 +51,7 @@ import javax.swing.JLabel;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.JPanel;
+import javax.swing.JTable;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -215,6 +218,36 @@ class UiLayoutSmokeTest {
       assertNotNull(escape);
       escape.actionPerformed(new java.awt.event.ActionEvent(dialog[0], 0, "escape"));
       assertFalse(dialog[0].isShowing());
+    });
+  }
+
+  @Test
+  void paidReceiptKeepsAllRowsWhenProductNamesWrap() throws Exception {
+    InvoiceReceiptDialog[] receipt = new InvoiceReceiptDialog[1];
+    SwingUtilities.invokeAndWait(() -> {
+      JFrame owner = new JFrame();
+      owner.setSize(1000, 800);
+      owner.setVisible(true);
+      receipt[0] = new InvoiceReceiptDialog(owner, null);
+      receipt[0].render(new InvoiceReceiptDialog.ReceiptData(
+          "DTAQ Retail", null, null, "HD-TEST", LocalDateTime.of(2026, 12, 2, 17, 30),
+          "Nguyễn Minh Anh", "KH-TEST", "0900000000", "TP.HCM", "Nhân viên DTAQ",
+          List.of(
+              new InvoiceReceiptDialog.ReceiptItem(1, "TV-01",
+                  "Tivi Samsung Crystal UHD 55 inch & bộ điều khiển thông minh", "Chiếc",
+                  1, 1000, "10%", 1100),
+              new InvoiceReceiptDialog.ReceiptItem(2, "TV-02", "Tivi", "Chiếc", 1, 1000, "10%", 1100)),
+          2000, 200, 2200, 2200, 0, 0));
+      SwingUtilities.invokeLater(() -> receipt[0].setVisible(true));
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      JTable table = (JTable) find(receipt[0].getBody(), c -> c instanceof JTable);
+      assertNotNull(table);
+      assertTrue(table.getRowHeight(0) > table.getRowHeight(1));
+      Rectangle lastCell = table.getCellRect(1, 2, true);
+      assertTrue(lastCell.y + lastCell.height <= table.getHeight(),
+          "Khung bảng phải đủ chỗ cho dòng sản phẩm tiếp theo");
     });
   }
 

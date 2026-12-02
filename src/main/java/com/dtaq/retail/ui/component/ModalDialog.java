@@ -138,6 +138,9 @@ public class ModalDialog extends JDialog {
     footerPanel.add(new JSeparator(), "growx, wrap");
     actionRow.removeAll();
     for (JComponent action : actions) {
+      if (action instanceof DtaqButton button) {
+        button.useDialogInteractionStyle();
+      }
       actionRow.add(action);
     }
     footerPanel.add(actionRow, "growx");
