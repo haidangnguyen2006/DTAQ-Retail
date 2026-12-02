@@ -111,6 +111,9 @@ public final class ChangePasswordDialog extends ModalDialog {
             return "Không tìm thấy thông tin tài khoản";
           }
           NhanVien dbNv = opt.get();
+          if (!dbNv.trangThaiHoatDong()) {
+            return "Tài khoản đã bị khóa, không thể đổi mật khẩu";
+          }
           if (!PasswordHasher.verify(mkCu, dbNv.matKhau())) {
             return "Mật khẩu hiện tại không đúng";
           }
@@ -121,7 +124,10 @@ public final class ChangePasswordDialog extends ModalDialog {
           nhanVienDao.updateMatKhau(dbNv.maNV(), hashMoi);
           return null; // Thành công
         } catch (Exception ex) {
-          return "Lỗi cập nhật mật khẩu: " + ex.getMessage();
+          // Không đưa chi tiết JDBC/SQL lên giao diện.
+          org.slf4j.LoggerFactory.getLogger(ChangePasswordDialog.class)
+              .error("Không thể đổi mật khẩu", ex);
+          return "Không thể đổi mật khẩu. Vui lòng thử lại";
         } finally {
           clearPasswords(mkCu, mkMoi, xacNhan);
         }
@@ -174,6 +180,14 @@ public final class ChangePasswordDialog extends ModalDialog {
       if (arr != null) {
         Arrays.fill(arr, '\0');
       }
+    }
+  }
+
+  /** Không cho đóng hộp thoại khi thao tác lưu đang chạy nền. */
+  @Override
+  protected void requestClose() {
+    if (!busy) {
+      super.requestClose();
     }
   }
 }

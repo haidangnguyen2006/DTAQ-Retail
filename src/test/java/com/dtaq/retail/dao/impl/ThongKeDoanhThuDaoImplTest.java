@@ -70,6 +70,32 @@ class ThongKeDoanhThuDaoImplTest {
   @DisplayName("Kỳ đảo ngược bị từ chối")
   void kyKhongHopLe() {
     assertThrows(IllegalArgumentException.class, () -> dao.doanhThu(DEN, TU));
+    assertThrows(IllegalArgumentException.class, () -> dao.tongTrongKy(DEN, TU));
+    assertThrows(IllegalArgumentException.class, () -> dao.doanhThuTheoThang(2026, 2025));
+  }
+
+  @Test
+  @DisplayName("tongTrongKy và doanhThuTheoThang khớp tổng doanh thu ròng của doanhThu + dieuChinh")
+  void tongHopNhieuNamKhopChiTiet() {
+    List<DongDoanhThu> ban = dao.doanhThu(TU, DEN);
+    List<DongDoanhThu> tra = dao.dieuChinh(TU, DEN);
+    Assumptions.assumeFalse(ban.isEmpty(), "seed V4 chưa được áp dụng");
+    assertTrue(ban.stream().allMatch(d -> d.tenDanhMuc() != null && !d.tenDanhMuc().isBlank()));
+
+    BigDecimal tongTruocThue = cong(ban, false).add(cong(tra, false));
+    BigDecimal tongThue = cong(ban, true).add(cong(tra, true));
+
+    var tongKy = dao.tongTrongKy(TU, DEN);
+    assertEquals(0, tongTruocThue.compareTo(tongKy.truocThue()));
+    assertEquals(0, tongThue.compareTo(tongKy.thue()));
+
+    var theoThang = dao.doanhThuTheoThang(2025, 2026);
+    BigDecimal truocThueThang = theoThang.stream().map(t -> t.truocThue())
+        .reduce(BigDecimal.ZERO, BigDecimal::add);
+    BigDecimal thueThang = theoThang.stream().map(t -> t.thue())
+        .reduce(BigDecimal.ZERO, BigDecimal::add);
+    assertEquals(0, tongTruocThue.compareTo(truocThueThang));
+    assertEquals(0, tongThue.compareTo(thueThang));
   }
 
   private static BigDecimal cong(List<DongDoanhThu> dongs, boolean thue) {

@@ -300,7 +300,13 @@ class PhieuTraHoanTatDbTest {
   @Test
   @DisplayName("findChoHoanTat lọc đúng DA_DUYET + CHO_XU_LY và khớp truy vấn đối chứng")
   void findChoHoanTatKhopTruyVanDoiChung() throws SQLException {
-    List<PhieuDuyet> danhSach = phieuTraDao.findChoHoanTat();
+    var daoTrongGiaoDich = new PhieuTraDaoImpl(PhieuDuyetDbFixture.nguonCungGiaoDich(ketNoi));
+    String maChoDuyet = PhieuDuyetDbFixture.taoPhieuTra(ketNoi);
+    String maDaDuyet = PhieuDuyetDbFixture.taoPhieuTra(ketNoi);
+    assertTrue(daoTrongGiaoDich.capNhatQuyetDinh(
+        maDaDuyet, TrangThaiDuyet.DA_DUYET, NV_DUYET, HOM_NAY, "Đồng ý theo kiểm thử"));
+
+    List<PhieuDuyet> danhSach = daoTrongGiaoDich.findChoHoanTat();
 
     assertEquals(demPhieuTraChoHoanTat(), danhSach.size(),
         "Số phiếu chờ hoàn tất phải khớp truy vấn đối chứng trên cùng điều kiện");
@@ -309,8 +315,10 @@ class PhieuTraHoanTatDbTest {
       assertTrue(phieu.maPhieu().startsWith("PT-"));
       assertEquals(1, demPhieuTheoMa(phieu.maPhieu()));
     }
-    assertTrue(danhSach.stream().noneMatch(phieu -> "PT-2026-000010".equals(phieu.maPhieu())),
+    assertTrue(danhSach.stream().noneMatch(phieu -> maChoDuyet.equals(phieu.maPhieu())),
         "Phiếu mới CHO_DUYET chưa được duyệt nên chưa được hoàn tất");
+    assertTrue(danhSach.stream().anyMatch(phieu -> maDaDuyet.equals(phieu.maPhieu())),
+        "Phiếu đã duyệt và đang chờ xử lý phải xuất hiện trong danh sách");
   }
 
   @Test

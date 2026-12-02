@@ -3,6 +3,7 @@ package com.dtaq.retail.controller;
 import com.dtaq.retail.dao.ChiTietHoaDonDao;
 import com.dtaq.retail.dao.DongSanPhamDao;
 import com.dtaq.retail.dao.HoaDonDao;
+import com.dtaq.retail.dao.KhuyenMaiDao;
 import com.dtaq.retail.dao.PhieuDoiDao;
 import com.dtaq.retail.dao.PhieuDuyet;
 import com.dtaq.retail.dao.PhieuTraDao;
@@ -14,6 +15,7 @@ import com.dtaq.retail.entity.ChiTietPhieuTra;
 import com.dtaq.retail.entity.DongSanPham;
 import com.dtaq.retail.entity.HoaDon;
 import com.dtaq.retail.entity.KhachHang;
+import com.dtaq.retail.entity.KhuyenMai;
 import com.dtaq.retail.entity.LoaiQuyen;
 import com.dtaq.retail.entity.NhanVien;
 import com.dtaq.retail.entity.PhieuDoi;
@@ -37,9 +39,11 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -90,6 +94,7 @@ public final class DoiTraController {
   private final ChiTietHoaDonDao chiTietHoaDonDao;
   private final SanPhamDao sanPhamDao;
   private final DongSanPhamDao dongSanPhamDao;
+  private final KhuyenMaiDao khuyenMaiDao;
   private final DataSource dataSource;
   private final int soNgayDoiTraToiDa;
   private final Clock clock;
@@ -119,6 +124,28 @@ public final class DoiTraController {
       DataSource dataSource,
       int soNgayDoiTraToiDa,
       Clock clock) {
+    this(phieuTraDao, phieuDoiDao, sanPhamLoiDao, hoaDonDao, chiTietHoaDonDao, sanPhamDao,
+        dongSanPhamDao, null, dataSource, soNgayDoiTraToiDa, clock);
+  }
+
+  /**
+   * Khởi tạo kèm lớp tra cứu khuyến mãi để định giá máy thay thế theo giá bán hiện hành.
+   *
+   * @param khuyenMaiDao lớp tra cứu khuyến mãi; {@code null} thì máy thay thế tính theo giá niêm yết
+   */
+  public DoiTraController(
+      PhieuTraDao phieuTraDao,
+      PhieuDoiDao phieuDoiDao,
+      SanPhamLoiDao sanPhamLoiDao,
+      HoaDonDao hoaDonDao,
+      ChiTietHoaDonDao chiTietHoaDonDao,
+      SanPhamDao sanPhamDao,
+      DongSanPhamDao dongSanPhamDao,
+      KhuyenMaiDao khuyenMaiDao,
+      DataSource dataSource,
+      int soNgayDoiTraToiDa,
+      Clock clock) {
+    this.khuyenMaiDao = khuyenMaiDao;
     this.phieuTraDao = Objects.requireNonNull(phieuTraDao, "phieuTraDao");
     this.phieuDoiDao = Objects.requireNonNull(phieuDoiDao, "phieuDoiDao");
     this.sanPhamLoiDao = Objects.requireNonNull(sanPhamLoiDao, "sanPhamLoiDao");
@@ -187,6 +214,31 @@ public final class DoiTraController {
         khachHang == null ? null : khachHang.soDienThoai(),
         hoaDon.ngayLap(),
         List.copyOf(mayDaBan));
+  }
+
+  /** Gợi ý serial còn bán được theo giới hạn giá lấy từ chi tiết hóa đơn gốc (D17, D31). */
+  public List<GoiYMayThayThe> goiYMayThayThe(BigDecimal giaTriMayTra) {
+    yeuCauBanHang();
+    Objects.requireNonNull(giaTriMayTra, "giaTriMayTra");
+
+    LocalDate homNay = LocalDate.now(clock);
+    Map<String, BigDecimal> giaTriTheoDong = new HashMap<>();
+    List<GoiYMayThayThe> ketQua = new ArrayList<>();
+    for (SanPham may : sanPhamDao.findByTrangThai(TrangThaiSanPham.SAN_SANG_BAN)) {
+      DongSanPham dong = dongSanPhamDayDu(may).orElse(null);
+      if (dong == null || !dong.trangThaiKinhDoanh()) {
+        continue;
+      }
+      BigDecimal giaTri = giaTriTheoDong.computeIfAbsent(
+          dong.maDongSP(), ma -> giaTriMayThayThe(dong, homNay));
+      if (giaTri.compareTo(giaTriMayTra) <= 0) {
+        ketQua.add(new GoiYMayThayThe(may.soSerial(), dong.maDongSP(), dong.tenDongSP(), giaTri));
+      }
+    }
+    ketQua.sort(Comparator.comparing(GoiYMayThayThe::giaTri).reversed()
+        .thenComparing(GoiYMayThayThe::maDongSP)
+        .thenComparing(GoiYMayThayThe::soSerial));
+    return List.copyOf(ketQua);
   }
 
   /**
@@ -270,9 +322,12 @@ public final class DoiTraController {
           "Không tìm thấy dòng sản phẩm của máy thay thế " + soSerialMayThayThe);
     }
     DongSanPham dongMoi = dongMoiOpt.get();
-    BanHangController.DongTinh tinh =
-        BanHangController.tinhDong(dongMoi.donGiaBanTruocThue(), dongMoi.thue(), 1, BigDecimal.ZERO);
-    BigDecimal giaTriMayMoi = tinh.tienSauKhuyenMai().add(tinh.tienThue());
+    if (!dongMoi.trangThaiKinhDoanh()) {
+      // RB35: chỉ giao thay thế máy thuộc dòng đang kinh doanh.
+      return tinhKhongHopLe(
+          "Máy thay thế " + soSerialMayThayThe + " thuộc dòng sản phẩm đã ngừng kinh doanh");
+    }
+    BigDecimal giaTriMayMoi = giaTriMayThayThe(dongMoi, LocalDate.now(clock));
     if (giaTriMayMoi.compareTo(giaTriMayTra) > 0) {
       // D17 (2026-11-05): đổi hàng chỉ sang máy ngang bằng hoặc thấp hơn, không hoàn tiền.
       return tinhKhongHopLe(
@@ -696,6 +751,17 @@ public final class DoiTraController {
     return dongSanPhamDao.findById(dong.maDongSP());
   }
 
+  /** Giá bán hiện hành của một máy sau khuyến mãi và thuế (D31). */
+  private BigDecimal giaTriMayThayThe(DongSanPham dong, LocalDate ngay) {
+    BigDecimal tyLeGiam = khuyenMaiDao == null ? BigDecimal.ZERO
+        : khuyenMaiDao.findHieuLuc(dong.maDongSP(), ngay)
+            .map(KhuyenMai::tyLeGiam)
+            .orElse(BigDecimal.ZERO);
+    BanHangController.DongTinh tinh =
+        BanHangController.tinhDong(dong.donGiaBanTruocThue(), dong.thue(), 1, tyLeGiam);
+    return tinh.tienSauKhuyenMai().add(tinh.tienThue());
+  }
+
   private boolean quaThoiHan(HoaDon hoaDon) {
     if (soNgayDoiTraToiDa <= 0 || hoaDon.ngayLap() == null) {
       return false;
@@ -757,6 +823,7 @@ public final class DoiTraController {
 
   private static void yeuCauBanHang() {
     boolean laBanHang = CurrentSession.get()
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong())
         .map(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_BAN_HANG)
         .orElse(false);
     if (!laBanHang) {
@@ -780,6 +847,9 @@ public final class DoiTraController {
       boolean daDoiTra,
       TrangThaiSanPham trangThai) {
   }
+
+  /** Máy sẵn sàng bán cùng dòng sản phẩm và giá dùng để so với máy trả. */
+  public record GoiYMayThayThe(String soSerial, String maDongSP, String tenDongSP, BigDecimal giaTri) {}
 
   /**
    * Yêu cầu đổi/trả do nhân viên bán hàng nhập.

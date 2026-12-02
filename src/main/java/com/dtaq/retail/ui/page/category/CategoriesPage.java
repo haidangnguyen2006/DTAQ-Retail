@@ -2,6 +2,8 @@ package com.dtaq.retail.ui.page.category;
 
 import com.dtaq.retail.controller.DanhMucController;
 import com.dtaq.retail.entity.DanhMucSanPham;
+import com.dtaq.retail.ui.component.Pagination;
+import com.dtaq.retail.ui.component.PagedLoader;
 import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.ConfirmDialog;
 import com.dtaq.retail.ui.component.DataTable;
@@ -14,19 +16,16 @@ import com.dtaq.retail.ui.component.Toast;
 import com.dtaq.retail.ui.component.table.RowAction;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.awt.Frame;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
 import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.table.DefaultTableModel;
@@ -41,7 +40,7 @@ public class CategoriesPage implements Page {
   private final JPanel view;
 
   private final FormField searchField = FormField.search("Tìm danh mục", "Nhập mã hoặc tên danh mục");
-  private final DtaqButton searchButton = DtaqButton.secondary("Tìm kiếm");
+  private final DtaqButton searchButton = DtaqButton.secondary("Tìm kiếm", "search");
   private final DtaqButton refreshButton = DtaqButton.secondary("Làm mới", "refresh-cw");
   private final DtaqButton addCategoryButton = DtaqButton.primary("Thêm danh mục", "plus");
   private final StatusPill countPill = StatusPill.neutral("0 danh mục");
@@ -53,6 +52,10 @@ public class CategoriesPage implements Page {
 
   private final List<DanhMucSanPham> cachedList = new ArrayList<>();
   /** Bảng chỉ nạp dữ liệu sau lần tìm kiếm đầu tiên của người dùng. */
+  private static final int KICH_THUOC_TRANG = 20;
+  private final Pagination pagination = new Pagination();
+  private final PagedLoader<DanhMucSanPham> trang =
+      new PagedLoader<>(pagination, KICH_THUOC_TRANG, "danh mục", this::veBang);
   private boolean daTimKiem;
   private String currentFilter = "";
 
@@ -71,7 +74,7 @@ public class CategoriesPage implements Page {
 
     PageHeader header = new PageHeader(
         "Quản lý danh mục sản phẩm",
-        "Tạo danh mục và phân nhóm các dòng sản phẩm trong hệ thống.");
+        null);
 
     addCategoryButton.setShortcutKey("F4");
     addCategoryButton.addActionListener(e -> openAddDialog());
@@ -96,20 +99,23 @@ public class CategoriesPage implements Page {
     Card tableCard = Card.standard();
     tableCard.add(buildFilterRow(), "growx, wrap");
     tableCard.setBody(tableState);
+    tableCard.add(pagination, "growx");
     view.add(tableCard, "grow, push");
   }
 
   private JPanel buildFilterRow() {
-    JPanel filterRow = new JPanel(new MigLayout("fillx, insets 0", "[grow]12[]push[]", "[bottom]"));
+    JPanel filterRow = new JPanel(new MigLayout("fillx, insets 0", "[grow]12[]16[]", "[bottom]"));
     filterRow.setOpaque(false);
 
     searchField.setShortcut("F2");
     searchField.getTextField().addActionListener(e -> applyFilter());
+    Shortcuts.bindClearOnEscape(searchField.getTextField(), this::applyFilter);
     filterRow.add(searchField, "growx");
 
     searchButton.addActionListener(e -> applyFilter());
-    filterRow.add(searchButton);
-    filterRow.add(countPill, "align right, aligny center");
+    // Căn nút với ô nhập: FormField chừa 20px (khoảng cách + dòng thông báo) dưới ô nhập.
+    filterRow.add(searchButton, "gapbottom " + DtaqSpacing.FIELD_MESSAGE_H);
+    filterRow.add(countPill, "gapbottom " + (DtaqSpacing.FIELD_MESSAGE_H + (DtaqSpacing.CONTROL_H - DtaqSpacing.PILL_H) / 2));
     return filterRow;
   }
 
@@ -140,34 +146,18 @@ public class CategoriesPage implements Page {
 
   @Override
   public void onShow() {
-    // Không tự tải: bảng chỉ nạp khi người dùng tìm kiếm.
+    // Lần đầu mở trang nạp sẵn danh sách; các lần sau giữ nguyên dữ liệu đã nạp trong phiên.
+    if (!daTimKiem) {
+      daTimKiem = true;
+      loadCategories();
+    }
   }
 
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0), "themDanhMuc");
-    actionMap.put("themDanhMuc", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        openAddDialog();
-      }
-    });
-
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0), "lamMoiDanhMuc");
-    actionMap.put("lamMoiDanhMuc", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        loadCategories();
-      }
-    });
-
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "timKiemDanhMuc");
-    actionMap.put("timKiemDanhMuc", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        searchField.getTextField().requestFocusInWindow();
-      }
-    });
+    Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "themDanhMuc", addCategoryButton);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.REFRESH, "lamMoiDanhMuc", refreshButton);
   }
 
   /**
@@ -197,7 +187,7 @@ public class CategoriesPage implements Page {
           }
           renderFilteredList();
         } catch (Exception e) {
-          tableState.showError("Không thể tải danh mục: " + e.getMessage());
+          tableState.showError("Không thể tải danh mục. Vui lòng thử lại.");
         }
       }
     }.execute();
@@ -205,9 +195,6 @@ public class CategoriesPage implements Page {
 
   private void applyFilter() {
     this.currentFilter = searchField.getText().trim().toLowerCase();
-    if (currentFilter.isEmpty()) {
-      return;
-    }
     daTimKiem = true;
     loadCategories();
   }
@@ -220,8 +207,14 @@ public class CategoriesPage implements Page {
             || dm.tenDanhMuc().toLowerCase().contains(currentFilter))
         .toList();
 
-    if (filtered.isEmpty()) {
-      countPill.setText("0 danh mục");
+    countPill.setText(filtered.size() + " danh mục");
+    trang.datDanhSach(filtered);
+  }
+
+  /** Vẽ một trang của danh sách đã lọc. */
+  private void veBang(List<DanhMucSanPham> dong) {
+    tableModel.setRowCount(0);
+    if (dong.isEmpty()) {
       if (currentFilter.isEmpty()) {
         tableState.showEmpty();
       } else {
@@ -229,9 +222,7 @@ public class CategoriesPage implements Page {
       }
       return;
     }
-
-    countPill.setText(filtered.size() + " danh mục");
-    for (DanhMucSanPham dm : filtered) {
+    for (DanhMucSanPham dm : dong) {
       tableModel.addRow(new Object[] {
           dm.maDanhMuc(),
           dm.tenDanhMuc(),
@@ -267,7 +258,7 @@ public class CategoriesPage implements Page {
               dialog.setErrorMessage(result.thongBao());
             }
           } catch (Exception e) {
-            dialog.setErrorMessage("Lỗi xử lý: " + e.getMessage());
+            dialog.setErrorMessage("Không thể lưu danh mục. Vui lòng thử lại.");
           }
         }
       }.execute();
@@ -314,7 +305,7 @@ public class CategoriesPage implements Page {
               dialog.setErrorMessage(result.thongBao());
             }
           } catch (Exception e) {
-            dialog.setErrorMessage("Lỗi xử lý: " + e.getMessage());
+            dialog.setErrorMessage("Không thể lưu danh mục. Vui lòng thử lại.");
           }
         }
       }.execute();
@@ -357,7 +348,7 @@ public class CategoriesPage implements Page {
             Toast.show(view, result.thongBao(), Toast.Kind.ERROR);
           }
         } catch (Exception e) {
-          Toast.show(view, "Lỗi khi xóa: " + e.getMessage(), Toast.Kind.ERROR);
+          Toast.show(view, "Không thể xóa danh mục. Vui lòng thử lại.", Toast.Kind.ERROR);
         }
       }
     }.execute();

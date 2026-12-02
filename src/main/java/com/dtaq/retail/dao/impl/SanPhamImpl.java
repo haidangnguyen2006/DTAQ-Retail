@@ -58,6 +58,27 @@ public final class SanPhamImpl implements SanPhamDao {
   private static final String SELECT_BY_TRANG_THAI =
       SELECT_CO_JOIN + " WHERE sp.\"trangThai\" = ? ORDER BY sp.\"soSerial\"";
 
+  private static final String SELECT_TIM_KIEM =
+      SELECT_CO_JOIN
+          + " WHERE sp.\"soSerial\" ILIKE ? OR sp.\"maDongSP\" ILIKE ? OR sp.\"maNCC\" ILIKE ?"
+          + " ORDER BY sp.\"soSerial\" LIMIT ?";
+
+  private static final String SELECT_TRANG =
+      SELECT_CO_JOIN.replaceFirst("SELECT", "SELECT COUNT(*) OVER() AS tong_so,")
+          + " WHERE sp.\"soSerial\" ILIKE ? OR sp.\"maDongSP\" ILIKE ? OR dsp.\"tenDongSP\" ILIKE ?"
+          + " OR sp.\"maNCC\" ILIKE ? OR ncc.\"tenNCC\" ILIKE ?"
+          + " ORDER BY sp.\"soSerial\" LIMIT ? OFFSET ?";
+
+  private static final String SELECT_BY_DONG_IN =
+      SELECT_CO_JOIN + " WHERE sp.\"maDongSP\" = ANY (?) ORDER BY sp.\"soSerial\"";
+
+  private static final String SELECT_CHON_MAY_DE_BAN =
+      SELECT_CO_JOIN
+          + " WHERE sp.\"maDongSP\" = ? AND sp.\"trangThai\" = 'SAN_SANG_BAN'"
+          + " AND dsp.\"trangThaiKinhDoanh\" = TRUE"
+          + " ORDER BY sp.\"ngayNhapKhoBanDau\", sp.\"soSerial\" LIMIT ?"
+          + " FOR UPDATE OF sp SKIP LOCKED";
+
   private static final String SELECT_ALL =
       SELECT_CO_JOIN + " ORDER BY sp.\"soSerial\"";
 
@@ -67,9 +88,10 @@ public final class SanPhamImpl implements SanPhamDao {
           + " \"trangThai\", \"soLanDoiTra\", \"soLanSua\")"
           + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
+  // Không ghi đè cột "trangThai" khi sửa hồ sơ máy (XBR-04/RB38-39) để không hoàn nguyên máy vừa bán.
   private static final String UPDATE_SAN_PHAM =
       "UPDATE \"SanPham\" SET \"maNCC\" = ?, \"maDongSP\" = ?, \"giaNhap\" = ?,"
-          + " \"ngayNhapKhoBanDau\" = ?, \"trangThai\" = ? WHERE \"soSerial\" = ?";
+          + " \"ngayNhapKhoBanDau\" = ? WHERE \"soSerial\" = ?";
 
   private static final String UPDATE_TRANG_THAI =
       "UPDATE \"SanPham\" SET \"trangThai\" = ? WHERE \"soSerial\" = ?";
@@ -188,8 +210,7 @@ public final class SanPhamImpl implements SanPhamDao {
       statement.setString(2, sanPham.dongSanPham().maDongSP());
       statement.setBigDecimal(3, sanPham.giaNhap());
       statement.setObject(4, sanPham.ngayNhapKhoBanDau());
-      statement.setString(5, sanPham.trangThai().name());
-      statement.setString(6, sanPham.soSerial());
+      statement.setString(5, sanPham.soSerial());
       if (statement.executeUpdate() != 1) {
         throw new DataAccessException("Không thể cập nhật sản phẩm " + sanPham.soSerial());
       }
@@ -225,6 +246,92 @@ public final class SanPhamImpl implements SanPhamDao {
       return statement.executeUpdate() == 1;
     } catch (SQLException e) {
       throw new DataAccessException("Không thể đánh dấu máy đã bán " + soSerial, e);
+    }
+  }
+
+  @Override
+  public List<SanPham> timKiem(String tuKhoa, int gioiHan) {
+    String mau = MauLike.chua(tuKhoa);
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(SELECT_TIM_KIEM)) {
+      statement.setString(1, mau);
+      statement.setString(2, mau);
+      statement.setString(3, mau);
+      statement.setInt(4, gioiHan);
+      try (ResultSet resultSet = statement.executeQuery()) {
+        List<SanPham> ketQua = new ArrayList<>();
+        while (resultSet.next()) {
+          ketQua.add(mapSanPham(resultSet));
+        }
+        return ketQua;
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể tìm kiếm sản phẩm", e);
+    }
+  }
+
+  @Override
+  public com.dtaq.retail.dao.Trang<SanPham> timTrang(String tuKhoa, int boQua, int gioiHan) {
+    String mau = MauLike.chua(tuKhoa);
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(SELECT_TRANG)) {
+      for (int i = 1; i <= 5; i++) {
+        statement.setString(i, mau);
+      }
+      statement.setInt(6, gioiHan);
+      statement.setInt(7, boQua);
+      try (ResultSet resultSet = statement.executeQuery()) {
+        List<SanPham> ketQua = new ArrayList<>();
+        int tongSo = 0;
+        while (resultSet.next()) {
+          tongSo = resultSet.getInt("tong_so");
+          ketQua.add(mapSanPham(resultSet));
+        }
+        return new com.dtaq.retail.dao.Trang<>(ketQua, tongSo);
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể tìm kiếm sản phẩm", e);
+    }
+  }
+
+  @Override
+  public java.util.Map<String, List<SanPham>> findByDongIn(java.util.Collection<String> maDongSP) {
+    java.util.Map<String, List<SanPham>> ketQua = new java.util.LinkedHashMap<>();
+    if (maDongSP == null || maDongSP.isEmpty()) {
+      return ketQua;
+    }
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(SELECT_BY_DONG_IN)) {
+      statement.setArray(1, connection.createArrayOf("varchar", maDongSP.toArray()));
+      try (ResultSet resultSet = statement.executeQuery()) {
+        while (resultSet.next()) {
+          SanPham sanPham = mapSanPham(resultSet);
+          ketQua.computeIfAbsent(sanPham.dongSanPham().maDongSP(), ma -> new ArrayList<>())
+              .add(sanPham);
+        }
+        return ketQua;
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể tra cứu sản phẩm theo danh sách dòng sản phẩm", e);
+    }
+  }
+
+  @Override
+  public List<SanPham> chonMayDeBan(Connection ketNoi, String maDongSP, int soLuong) {
+    Objects.requireNonNull(ketNoi, "ketNoi");
+    // Không đóng kết nối và không đổi auto-commit: giao dịch do bên gọi quản lý.
+    try (PreparedStatement statement = ketNoi.prepareStatement(SELECT_CHON_MAY_DE_BAN)) {
+      statement.setString(1, maDongSP);
+      statement.setInt(2, soLuong);
+      try (ResultSet resultSet = statement.executeQuery()) {
+        List<SanPham> ketQua = new ArrayList<>();
+        while (resultSet.next()) {
+          ketQua.add(mapSanPham(resultSet));
+        }
+        return ketQua;
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể chọn máy để bán cho dòng " + maDongSP, e);
     }
   }
 

@@ -17,22 +17,19 @@ import com.dtaq.retail.ui.component.table.RowAction;
 import com.dtaq.retail.ui.format.PhoneFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.awt.Frame;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
-import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
 import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
@@ -56,7 +53,7 @@ public class CustomerListPage implements Page {
 
   private static final Logger log = LoggerFactory.getLogger(CustomerListPage.class);
 
-  private static final String NOT_CONNECTED_TIP = "Chức năng đang được kết nối dữ liệu";
+  private static final String NOT_CONNECTED_TIP = "Tính năng tạm thời chưa khả dụng";
   private static final String LOAD_ERROR = "Không thể tải danh sách khách hàng. Vui lòng thử lại";
 
   public record CustomerRow(
@@ -69,7 +66,7 @@ public class CustomerListPage implements Page {
 
   private final JPanel view;
   private final FormField searchField = FormField.search(null, "Họ tên (gõ có dấu hoặc không), số điện thoại hoặc mã khách hàng");
-  private final DtaqButton searchButton = DtaqButton.secondary("Tìm kiếm");
+  private final DtaqButton searchButton = DtaqButton.secondary("Tìm kiếm", "search");
   private final DtaqButton addCustomerBtn = DtaqButton.primary("Thêm khách hàng", "plus");
   private final DefaultTableModel tableModel = DataTable.readOnlyModel(
       new String[] {"Mã khách hàng", "Họ và tên", "Số điện thoại", "Địa chỉ", "Ngày tạo", "Thao tác"}, 5);
@@ -85,6 +82,9 @@ public class CustomerListPage implements Page {
   private Consumer<AddCustomerDialog.NewCustomerForm> onSaveCustomerListener;
   private String lastKeyword = "";
   /** Bảng chỉ nạp dữ liệu sau lần tìm kiếm đầu tiên của người dùng. */
+  /** Các trang đã nạp của từ khóa hiện tại; bỏ khi tìm kiếm lại hoặc dữ liệu thay đổi. */
+  private final java.util.Map<Integer, KhachHangController.TrangKhachHang> trangDaTai =
+      new java.util.HashMap<>();
   private boolean daTimKiem;
   private KhachHangController controller;
   private int currentPage = 1;
@@ -98,6 +98,7 @@ public class CustomerListPage implements Page {
     view.setBackground(DtaqColors.BG_APP);
 
     PageHeader header = new PageHeader("Quản lý khách hàng", null);
+    addCustomerBtn.setShortcutKey("F4");
     addCustomerBtn.addActionListener(e -> openAddDialog());
     header.setTrailing(addCustomerBtn);
     view.add(header, "growx, wrap");
@@ -134,21 +135,36 @@ public class CustomerListPage implements Page {
   public CustomerListPage(KhachHangController controller) {
     this();
     this.controller = Objects.requireNonNull(controller, "controller");
-    tableState.setOnRetry(() -> loadPage(currentPage));
-    setOnSearch(keyword -> loadPage(1));
+    tableState.setOnRetry(() -> taiLai(currentPage));
+    setOnSearch(keyword -> taiLai(1));
     setOnPageChange(this::loadPage);
     setOnOpenDetail(this::openEditDialog);
     setOnSaveCustomer(form -> addCustomerDialog.save(
         () -> controller.themKhach(form.hoTen(), form.soDienThoai(), form.diaChi()),
         saved -> {
           Toast.success(view, "Đã lưu khách hàng");
-          loadPage(currentPage);
+          taiLai(currentPage);
         },
         this::showExistingCustomer));
   }
 
+  /** Bỏ các trang đã nạp (vừa tìm kiếm hoặc dữ liệu vừa thay đổi) rồi nạp lại. */
+  private void taiLai(int page) {
+    trangDaTai.clear();
+    loadPage(page);
+  }
+
   private void loadPage(int page) {
     if (!daTimKiem) {
+      return;
+    }
+    KhachHangController.TrangKhachHang coSan = trangDaTai.get(page);
+    if (coSan != null) {
+      // Trang đã nạp trong phiên: không truy vấn lại.
+      ++loadRequest;
+      currentPage = coSan.trang();
+      renderCustomers(coSan.danhSach().stream().map(CustomerListPage::toRow).toList(),
+          coSan.tongSo(), coSan.trang());
       return;
     }
     int request = ++loadRequest;
@@ -167,6 +183,7 @@ public class CustomerListPage implements Page {
         }
         try {
           KhachHangController.TrangKhachHang trang = get();
+          trangDaTai.put(trang.trang(), trang);
           currentPage = trang.trang();
           renderCustomers(
               trang.danhSach().stream().map(CustomerListPage::toRow).toList(), trang.tongSo(), trang.trang());
@@ -196,7 +213,7 @@ public class CustomerListPage implements Page {
         () -> controller.capNhatKhach(row.maKH(), form.hoTen(), form.soDienThoai(), form.diaChi()),
         saved -> {
           Toast.success(view, "Đã cập nhật khách hàng");
-          loadPage(currentPage);
+          taiLai(currentPage);
         },
         this::showExistingCustomer));
     dialog.setVisible(true);
@@ -208,7 +225,7 @@ public class CustomerListPage implements Page {
     lastKeyword = khachHang.soDienThoai();
     daTimKiem = true;
     Toast.show(view, "Đang dùng hồ sơ " + khachHang.maKH(), Toast.Kind.INFO);
-    loadPage(1);
+    taiLai(1);
   }
 
   private JPanel buildFilterRow() {
@@ -216,11 +233,8 @@ public class CustomerListPage implements Page {
     filterRow.setOpaque(false);
 
     searchField.getTextField().addActionListener(e -> triggerSearch());
-    searchField.getTextField().registerKeyboardAction(e -> {
-      searchField.setText("");
-      triggerSearch();
-    }, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_FOCUSED);
-    searchField.getTextField().setToolTipText("Gõ từ khóa rồi nhấn Enter hoặc bấm Tìm kiếm • Esc để xóa");
+    Shortcuts.bindClearOnEscape(searchField.getTextField(), this::triggerSearch);
+    searchField.getTextField().setToolTipText("Gõ từ khóa rồi nhấn Enter hoặc bấm Tìm kiếm (F2 · Esc để xóa)");
     filterRow.add(searchField.getInputComponent(), "growx, aligny center");
 
     searchButton.addActionListener(e -> triggerSearch());
@@ -342,9 +356,6 @@ public class CustomerListPage implements Page {
   private void triggerSearch() {
     if (onSearchListener != null) {
       lastKeyword = searchField.getText().trim();
-      if (lastKeyword.isEmpty()) {
-        return;
-      }
       daTimKiem = true;
       onSearchListener.accept(lastKeyword);
     }
@@ -381,26 +392,23 @@ public class CustomerListPage implements Page {
 
   @Override
   public void onShow() {
-    if (controller != null) {
-      loadPage(currentPage);
+    // Lần đầu mở trang nạp sẵn trang đầu; các lần sau giữ nguyên các trang đã nạp trong phiên.
+    if (controller != null && !daTimKiem) {
+      daTimKiem = true;
+      loadPage(1);
     }
   }
 
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "focusSearch");
-    actionMap.put("focusSearch", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        searchField.getTextField().requestFocusInWindow();
-      }
-    });
-
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0), "openAddCustomer");
-    actionMap.put("openAddCustomer", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        openAddDialog();
+    Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "openAddCustomer", addCustomerBtn);
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshCustomers", () -> {
+      if (controller != null) {
+        daTimKiem = true;
+        taiLai(currentPage);
+      } else {
+        triggerSearch();
       }
     });
   }

@@ -5,12 +5,15 @@ import com.dtaq.retail.controller.BackupController;
 import com.dtaq.retail.entity.BackupRecord;
 import com.dtaq.retail.exception.BackupException;
 import com.dtaq.retail.notify.NotificationService;
+import com.dtaq.retail.ui.component.Pagination;
+import com.dtaq.retail.ui.component.PagedLoader;
 import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.ConfirmDialog;
 import com.dtaq.retail.ui.component.DataTable;
 import com.dtaq.retail.ui.component.DtaqButton;
 import com.dtaq.retail.ui.component.FormField;
 import com.dtaq.retail.ui.component.InfoCallout;
+import com.dtaq.retail.ui.component.InputFilters;
 import com.dtaq.retail.ui.component.PageHeader;
 import com.dtaq.retail.ui.component.StatefulView;
 import com.dtaq.retail.ui.component.StatusPill;
@@ -19,6 +22,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.FileSizeFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.time.Instant;
@@ -27,9 +31,12 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingWorker;
@@ -57,7 +64,8 @@ public final class BackupPage implements Page {
   private static final String SAI_DINH_DANG_GIO = "Giờ phải có dạng HH:mm";
   private static final String SAI_CHU_KY = "Chu kỳ phải từ 1 đến 168 giờ";
   private static final ZoneId MUI_GIO = ZoneId.of("Asia/Ho_Chi_Minh");
-  private static final DateTimeFormatter DINH_DANG_GIO = DateTimeFormatter.ofPattern("HH:mm");
+  private static final DateTimeFormatter DINH_DANG_GIO =
+      DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT);
 
   private final BackupController controller;
   private final JPanel view;
@@ -66,6 +74,9 @@ public final class BackupPage implements Page {
   private final StatusPill countPill = StatusPill.neutral("0 bản sao lưu");
   private final DefaultTableModel tableModel = DataTable.readOnlyModel(new String[] {
       "Tệp", "Thời điểm", "Kích thước", "Loại", "Trạng thái"});
+  private final Pagination trangPagination = new Pagination();
+  private final PagedLoader<BackupRecord> trang =
+      new PagedLoader<>(trangPagination, 20, "bản sao lưu", this::veTrang);
   private final DataTable dataTable = new DataTable(tableModel, 48);
   private final StatefulView tableState;
 
@@ -90,8 +101,10 @@ public final class BackupPage implements Page {
 
     PageHeader header = new PageHeader(
         "Sao lưu dữ liệu",
-        "Tạo bản sao lưu toàn bộ cơ sở dữ liệu theo FR015 và theo dõi các bản sao lưu hiện có.");
+        null);
+    backupBtn.setShortcutKey("F8");
     backupBtn.addActionListener(e -> saoLuuNgay());
+    saveConfigBtn.setShortcutKey("Ctrl+S");
     saveConfigBtn.addActionListener(e -> luuCauHinh());
     header.setTrailing(backupBtn);
     view.add(header, "growx, wrap");
@@ -99,6 +112,11 @@ public final class BackupPage implements Page {
     view.add(buildConfigCard(), "growx, wrap");
 
     dataTable.setCodeColumn(0);
+    dataTable.setNumberColumn(2);
+    dataTable.setCustomRenderer(4, new com.dtaq.retail.ui.component.table.TableRenderers.PillRenderer(raw -> new com.dtaq.retail.ui.component.table.TableRenderers.PillRenderer.Pill(raw,
+        "Thành công".equals(raw) ? com.dtaq.retail.ui.component.StatusPill.Type.SUCCESS
+            : "Thất bại".equals(raw) ? com.dtaq.retail.ui.component.StatusPill.Type.DANGER
+            : com.dtaq.retail.ui.component.StatusPill.Type.NEUTRAL)));
     dataTable.setColumnWidths(260, 170, 110, 130, 120);
     tableState = new StatefulView(
         dataTable,
@@ -109,44 +127,50 @@ public final class BackupPage implements Page {
 
     Card historyCard = Card.section(
         "Lịch sử sao lưu", "Các tệp sao lưu trên đĩa, mới nhất trước.", countPill);
+    // Luôn chừa tối thiểu vài dòng cho bảng; cửa sổ thấp hơn thì trang cuộn thay vì ép mất bảng.
+    tableState.setMinimumSize(new java.awt.Dimension(0, 4 * DtaqSpacing.TABLE_ROW_H + DtaqSpacing.TABLE_HEADER_H));
     historyCard.setBody(tableState);
+    historyCard.add(trangPagination, "growx");
     view.add(historyCard, "grow, push");
   }
 
   private Card buildConfigCard() {
     FormField folderField = readOnlyField(
-        "Thư mục sao lưu", BackupConfig.thuMucBackup().toAbsolutePath().toString());
+        "Thư mục sao lưu", BackupConfig.thuMucBackup().toAbsolutePath().normalize().toString());
     FormField keepDaysField = readOnlyField(
         "Số ngày giữ bản sao lưu", BackupConfig.soNgayGiu() + " ngày");
 
     runTimeField = FormField.text("Giờ chạy tự động", "HH:mm", "clock");
     intervalField = FormField.text("Chu kỳ (giờ)", "1–168", null);
+    InputFilters.gioPhut(runTimeField.getTextField());
+    InputFilters.chiChoSo(intervalField.getTextField(), 3);
     napLaiCauHinh();
 
+    // Ba trường cấu hình cùng một hàng, nút lưu cạnh ô cuối để thẻ gọn và bảng lịch sử còn chỗ.
     JPanel body = new JPanel(new MigLayout(
-        "fillx, insets 0, gapy " + DtaqSpacing.FORM_FIELD_GAP, "[grow][grow]", "[]"));
+        "fillx, insets 0, gapy 8", "[grow,fill]16[grow,fill]16[grow,fill]16[]", "[]"));
     body.setOpaque(false);
-    body.add(folderField, "growx, span 2, wrap");
-    body.add(keepDaysField, "growx");
-    body.add(runTimeField, "growx, wrap");
-    body.add(intervalField, "growx, span 2, wrap");
+    body.add(folderField, "span 4, wmin 0, wrap");
+    body.add(keepDaysField, "wmin 0");
+    body.add(runTimeField, "wmin 0");
+    body.add(intervalField, "wmin 0");
+    body.add(saveConfigBtn, "aligny bottom, gapbottom " + DtaqSpacing.FIELD_MESSAGE_H + ", wrap");
 
     if (BackupConfig.biGhiDeBoiMoiTruong()) {
       body.add(new InfoCallout(InfoCallout.Kind.WARNING,
-          "Giờ chạy/chu kỳ đang bị ghi đè bởi biến môi trường hoặc -D; thay đổi trên giao diện "
-              + "sẽ được lưu nhưng không có hiệu lực."),
-          "growx, span 2, wrap");
+          "Lịch sao lưu hiện đang dùng cấu hình cố định của hệ thống. Thay đổi tại đây "
+              + "được lưu lại nhưng chưa áp dụng ngay."),
+          "growx, span 4, wrap");
     }
 
-    body.add(saveConfigBtn, "align right, span 2, wrap");
     body.add(new InfoCallout(InfoCallout.Kind.INFO,
-        "Bản sao lưu chứa toàn bộ cơ sở dữ liệu, bao gồm mã băm mật khẩu BCrypt của tài khoản. "
-            + "Không chia sẻ tệp sao lưu cho người khác hoặc ra ngoài hệ thống."),
-        "growx, span 2");
+        "Bản sao lưu chứa toàn bộ dữ liệu cửa hàng và thông tin tài khoản. "
+            + "Vui lòng lưu trữ an toàn và không chia sẻ ra bên ngoài."),
+        "growx, span 4");
 
     Card card = Card.section(
         "Cấu hình sao lưu",
-        "Giờ chạy và chu kỳ có thể sửa rồi bấm “Lưu cấu hình”; các khóa khác đọc từ tệp cấu hình.",
+        "Điều chỉnh giờ chạy và chu kỳ sao lưu tự động.",
         null);
     card.setBody(body);
     return card;
@@ -270,9 +294,14 @@ public final class BackupPage implements Page {
   }
 
   private void renderDanhSach(List<BackupRecord> danhSach) {
+    countPill.setText((danhSach == null ? 0 : danhSach.size()) + " bản sao lưu");
+    trang.datDanhSach(danhSach == null ? List.of() : danhSach);
+  }
+
+  /** Vẽ một trang của lịch sử sao lưu. */
+  private void veTrang(List<BackupRecord> danhSach) {
     tableModel.setRowCount(0);
-    int soLuong = danhSach == null ? 0 : danhSach.size();
-    countPill.setText(soLuong + " bản sao lưu");
+    int soLuong = danhSach.size();
 
     if (soLuong == 0) {
       tableState.showEmpty();
@@ -367,6 +396,13 @@ public final class BackupPage implements Page {
       case SUCCESS -> "Thành công";
       case FAILED -> "Thất bại";
     };
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshBackups", this::taiDanhSach);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.SAVE, "saveBackupConfig", saveConfigBtn);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.COMPLETE, "backupNow", backupBtn);
   }
 
   @Override

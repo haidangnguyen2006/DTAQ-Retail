@@ -2,10 +2,13 @@ package com.dtaq.retail.controller;
 
 import com.dtaq.retail.dao.DongSanPhamDao;
 import com.dtaq.retail.dao.SanPhamDao;
+import com.dtaq.retail.dao.Trang;
 import com.dtaq.retail.entity.DongSanPham;
 import com.dtaq.retail.entity.SanPham;
+import com.dtaq.retail.session.CurrentSession;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -36,6 +39,23 @@ public final class TraCuuSanPhamController {
     this.dongSanPhamDao = Objects.requireNonNull(dongSanPhamDao, "dongSanPhamDao");
   }
 
+  /**
+   * Đọc một trang dòng sản phẩm sắp theo mã dòng tăng dần kèm danh sách máy của đúng trang đó.
+   *
+   * <p>Chỉ truy vấn dữ liệu cho trang đang xem (subset pattern); chỉ nạp trang tiếp theo khi người
+   * dùng chuyển trang.
+   *
+   * @param boQua số dòng bỏ qua
+   * @param gioiHan số dòng tối đa của trang
+   * @return trang kết quả dòng sản phẩm kèm tổng số dòng
+   */
+  public Trang<KetQuaDong> timTrang(int boQua, int gioiHan) {
+    CurrentSession.yeuCauDangHoatDong();
+    Trang<DongSanPham> trangDong =
+        dongSanPhamDao.timTrang("", Math.max(0, boQua), Math.max(1, gioiHan));
+    return new Trang<>(ghepMay(trangDong.dong()), trangDong.tongSo());
+  }
+
   public List<KetQuaDong> timKiem(TieuChi tieuChi) {
     return timKiem(tieuChi, "");
   }
@@ -45,6 +65,7 @@ public final class TraCuuSanPhamController {
   }
 
   public List<KetQuaDong> timKiem(TieuChi tieuChi, String tuKhoa) {
+    CurrentSession.yeuCauDangHoatDong();
     if (tieuChi == null) {
       return List.of();
     }
@@ -71,12 +92,7 @@ public final class TraCuuSanPhamController {
 
   private List<KetQuaDong> timTheoDongSanPham(String keyword) {
     List<DongSanPham> danhSachDong = dongSanPhamDao.search(keyword);
-    List<KetQuaDong> ketQua = new ArrayList<>();
-    for (DongSanPham dong : danhSachDong) {
-      List<SanPham> may = sanPhamDao.findByDong(dong.maDongSP());
-      ketQua.add(toKetQuaDong(dong, may));
-    }
-    return ketQua;
+    return ghepMay(danhSachDong);
   }
 
   private List<KetQuaDong> timTheoDanhMuc(String keyword) {
@@ -102,9 +118,16 @@ public final class TraCuuSanPhamController {
           return tenDanhMuc != null && tenDanhMuc.toLowerCase().contains(lower);
         })
         .toList();
+    return ghepMay(danhSachDong);
+  }
+
+  /** Một truy vấn cho máy của mọi dòng khớp, thay vì một truy vấn cho từng dòng. */
+  private List<KetQuaDong> ghepMay(List<DongSanPham> danhSachDong) {
+    Map<String, List<SanPham>> mayTheoDong = sanPhamDao.findByDongIn(
+        danhSachDong.stream().map(DongSanPham::maDongSP).toList());
     List<KetQuaDong> ketQua = new ArrayList<>();
     for (DongSanPham dong : danhSachDong) {
-      ketQua.add(toKetQuaDong(dong, sanPhamDao.findByDong(dong.maDongSP())));
+      ketQua.add(toKetQuaDong(dong, mayTheoDong.getOrDefault(dong.maDongSP(), List.of())));
     }
     return ketQua;
   }

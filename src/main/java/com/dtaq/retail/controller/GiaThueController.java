@@ -3,6 +3,7 @@ package com.dtaq.retail.controller;
 import com.dtaq.retail.dao.DongSanPhamDao;
 import com.dtaq.retail.entity.DongSanPham;
 import com.dtaq.retail.entity.LoaiQuyen;
+import com.dtaq.retail.exception.DataAccessException;
 import com.dtaq.retail.session.CurrentSession;
 import java.math.BigDecimal;
 import java.util.Objects;
@@ -35,26 +36,30 @@ public final class GiaThueController {
     if (giaMoi == null || giaMoi.compareTo(BigDecimal.ZERO) <= 0) {
       return KetQua.loi("Giá bán trước thuế không hợp lệ");
     }
+    if (DongSanPhamController.coPhanLe(giaMoi)) {
+      return KetQua.loi("Giá bán trước thuế phải là số nguyên (VND)");
+    }
     if (thueMoi == null || thueMoi.compareTo(BigDecimal.ZERO) < 0 || thueMoi.compareTo(BigDecimal.valueOf(100)) > 0) {
       return KetQua.loi("Thuế suất không hợp lệ, phải nằm trong khoảng 0% đến 100%");
     }
 
-    Optional<DongSanPham> hienTai = dongSanPhamDao.findById(maDongSP.trim());
-    if (hienTai.isEmpty()) {
-      return KetQua.loi("Dòng sản phẩm không tồn tại");
-    }
-
-    DongSanPham dong = hienTai.get();
-    BigDecimal giaCu = dong.donGiaBanTruocThue();
-    BigDecimal thueCu = dong.thue();
+    String maChuan = maDongSP.trim();
     try {
-      dongSanPhamDao.updateGiaThue(maDongSP.trim(), giaMoi, thueMoi);
+      Optional<DongSanPham> hienTai = dongSanPhamDao.findById(maChuan);
+      if (hienTai.isEmpty()) {
+        return KetQua.loi("Dòng sản phẩm không tồn tại");
+      }
+
+      DongSanPham dong = hienTai.get();
+      BigDecimal giaCu = dong.donGiaBanTruocThue();
+      BigDecimal thueCu = dong.thue();
+      dongSanPhamDao.updateGiaThue(maChuan, giaMoi, thueMoi);
       return KetQua.thanhCong(
-          new CapNhatGiaThue(maDongSP.trim(), giaCu, giaMoi, thueCu, thueMoi),
+          new CapNhatGiaThue(maChuan, giaCu, giaMoi, thueCu, thueMoi),
           "Cập nhật giá bán và thuế suất thành công");
     } catch (Exception e) {
-      log.warn("Không thể cập nhật giá và thuế cho {}: {}", maDongSP, e.getMessage(), e);
-      return KetQua.loi(e.getMessage() == null ? "Không thể cập nhật giá và thuế" : e.getMessage());
+      log.warn("Không thể cập nhật giá và thuế cho {}: {}", maChuan, e.getMessage(), e);
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể cập nhật giá và thuế"));
     }
   }
 
@@ -65,10 +70,11 @@ public final class GiaThueController {
     return capNhat(maDongSP, giaMoi, thueMoi);
   }
 
-  /** Bắt buộc phiên đăng nhập hiện tại là Nhân viên quản lý (UC019). */
+  /** Bắt buộc phiên đăng nhập hiện tại là Nhân viên quản lý đang hoạt động (UC019). */
   private static void yeuCauQuanLy() {
     boolean laQuanLy = CurrentSession.get()
-        .map(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
+        .map(nhanVien -> nhanVien.trangThaiHoatDong()
+            && nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
         .orElse(false);
     if (!laQuanLy) {
       throw new SecurityException(LOI_QUYEN);

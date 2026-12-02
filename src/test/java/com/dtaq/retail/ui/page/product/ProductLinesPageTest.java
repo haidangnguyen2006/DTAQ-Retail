@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import javax.swing.JComboBox;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +33,7 @@ import org.junit.jupiter.api.Test;
 class ProductLinesPageTest {
 
   private FakeDongSanPhamDao dongSanPhamDao;
+  private FakeDanhMucDao danhMucDao;
   private ProductLinesPage page;
 
   @BeforeEach
@@ -46,12 +49,14 @@ class ProductLinesPageTest {
         LoaiQuyen.NHAN_VIEN_QUAN_LY,
         true));
     dongSanPhamDao = new FakeDongSanPhamDao();
-    DongSanPhamController controller = new DongSanPhamController(dongSanPhamDao, new FakeDanhMucDao(), null);
-    onEdt(() -> page = new ProductLinesPage(controller, new FakeDanhMucDao()));
+    danhMucDao = new FakeDanhMucDao();
+    DongSanPhamController controller = new DongSanPhamController(dongSanPhamDao, danhMucDao, null);
+    onEdt(() -> page = new ProductLinesPage(controller, danhMucDao));
     onEdt(() -> {
       assertEquals(0, bangHienTai().getRowCount(), "bảng không được tự nạp trước khi tìm kiếm");
-      page.timKiem();
+      page.onShow();
     });
+    awaitUi(() -> bangHienTai().getRowCount() == 2 && danhMucHienThi().getItemCount() == 1);
   }
 
   private javax.swing.table.DefaultTableModel bangHienTai() {
@@ -67,6 +72,24 @@ class ProductLinesPageTest {
   @AfterEach
   void tearDown() {
     CurrentSession.clear();
+  }
+
+  @Test
+  @DisplayName("Quay lại trang thấy danh mục mới và giữ danh mục đang chọn theo mã")
+  void quayLaiTrangNapDanhMucMoi() throws Exception {
+    onEdt(page::onHide);
+    DanhMucSanPham moi = new DanhMucSanPham("DM-TEST-000002", "Gia dụng", null);
+    DanhMucSanPham daDoiTen = new DanhMucSanPham("DM-TEST-000001", "Điện tử và thiết bị", null);
+    danhMucDao.rows = List.of(moi, daDoiTen);
+
+    onEdt(page::onShow);
+    awaitUi(() -> danhMucHienThi().getItemCount() == 2);
+
+    onEdt(() -> {
+      assertEquals(moi, danhMucHienThi().getItemAt(0));
+      assertEquals(daDoiTen, danhMucHienThi().getSelectedItem());
+      assertEquals(2, bangHienTai().getRowCount());
+    });
   }
 
   @Test
@@ -209,6 +232,29 @@ class ProductLinesPageTest {
     assertEquals(expected, dongSanPhamDao.findAllCount.get(), "Danh sách chưa được tải lại");
   }
 
+  private JComboBox<?> danhMucHienThi() {
+    try {
+      var field = ProductLinesPage.class.getDeclaredField("categoryBox");
+      field.setAccessible(true);
+      return (JComboBox<?>) field.get(page);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static void awaitUi(BooleanSupplier ready) throws Exception {
+    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+    AtomicReference<Boolean> result = new AtomicReference<>(false);
+    do {
+      onEdt(() -> result.set(ready.getAsBoolean()));
+      if (result.get()) {
+        return;
+      }
+      Thread.sleep(15L);
+    } while (System.nanoTime() < deadline);
+    assertTrue(result.get(), "Giao diện chưa cập nhật dữ liệu");
+  }
+
   private static void onEdt(Runnable action) throws Exception {
     SwingUtilities.invokeAndWait(action);
   }
@@ -320,11 +366,12 @@ class ProductLinesPageTest {
   }
 
   private static final class FakeDanhMucDao implements DanhMucSanPhamDao {
-    private final List<DanhMucSanPham> rows = List.of(
+    private volatile List<DanhMucSanPham> rows = List.of(
         new DanhMucSanPham("DM-TEST-000001", "Điện tử", "Thiết bị điện tử"));
 
     @Override
     public List<DanhMucSanPham> findAll() {
+      assertFalse(SwingUtilities.isEventDispatchThread(), "Tra cứu danh mục phải chạy ngoài EDT");
       return rows;
     }
 

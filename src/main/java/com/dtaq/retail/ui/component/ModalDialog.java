@@ -5,8 +5,6 @@ import com.dtaq.retail.ui.theme.DtaqFonts;
 import com.dtaq.retail.ui.theme.DtaqIcons;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import com.formdev.flatlaf.FlatClientProperties;
-import com.formdev.flatlaf.ui.FlatLineBorder;
-import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Cursor;
@@ -14,117 +12,85 @@ import java.awt.Dimension;
 import java.awt.Frame;
 import java.awt.Graphics;
 import java.awt.Insets;
+import java.awt.Rectangle;
+import java.awt.Toolkit;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JLayeredPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSeparator;
 import javax.swing.KeyStroke;
+import javax.swing.RootPaneContainer;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import net.miginfocom.swing.MigLayout;
 
 /**
- * Hộp thoại modal chuẩn (Modal Dialog) hiển thị trên lớp nền mờ (overlay) phủ cửa sổ chính.
- * Esc luôn đóng được (kể cả khi focus trong ô nhập); bấm ra ngoài chỉ đóng khi bật
- * {@link #setCloseOnOverlayClick(boolean)} để không mất dữ liệu đang nhập.
+ * Hộp thoại modal chuẩn, với lớp làm tối được vẽ trong cửa sổ chính bằng Swing.
  */
 public class ModalDialog extends JDialog {
+
+  private static final int CONTENT_PADDING = 24;
+  private static final int ACTION_GAP = 8;
 
   private final JPanel bodyPanel;
   private final JPanel footerPanel;
   private final JPanel contentPanel;
-  private final JScrollPane bodyScroll;
-  private boolean closeOnOverlayClick;
+  private final JPanel actionRow;
+  private final int preferredWidth;
 
   public ModalDialog(Frame parent, String titleText, String subtitleText, int width) {
-    super(parent, true);
+    super(parent, titleText, true);
+    preferredWidth = width;
     setUndecorated(true);
-    // Máy không hỗ trợ cửa sổ trong suốt từng điểm ảnh (một số RDP/VM): dùng nền đặc để hộp thoại vẫn mở được.
-    boolean translucent = getGraphicsConfiguration().getDevice()
-        .isWindowTranslucencySupported(java.awt.GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT);
-    if (translucent) {
-      setBackground(new Color(0, 0, 0, 0));
-    }
-
-    JPanel overlayPanel = new JPanel(new MigLayout("fill, insets 0", "[center]", "[center]")) {
+    setResizable(false);
+    setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+    addWindowListener(new WindowAdapter() {
       @Override
-      protected void paintComponent(Graphics g) {
-        g.setColor(translucent ? DtaqColors.OVERLAY : new Color(0xC9CED8));
-        g.fillRect(0, 0, getWidth(), getHeight());
-        super.paintComponent(g);
-      }
-    };
-    overlayPanel.setOpaque(false);
-    overlayPanel.addMouseListener(new MouseAdapter() {
-      @Override
-      public void mouseClicked(MouseEvent e) {
-        if (closeOnOverlayClick && e.getSource() == overlayPanel) {
-          requestClose();
-        }
+      public void windowClosing(WindowEvent e) {
+        requestClose();
       }
     });
 
-    contentPanel = new JPanel(new MigLayout("fillx, insets 24", "[grow]", "[]16[]20[]")) {
-      @Override
-      public Dimension getPreferredSize() {
-        Dimension d = super.getPreferredSize();
-        int available = parent != null
-            ? parent.getWidth() - 2 * DtaqSpacing.DIALOG_MARGIN : width;
-        d.width = Math.min(width, Math.max(320, available));
-        return d;
-      }
-    };
+    contentPanel = new JPanel(new MigLayout("fill, insets " + CONTENT_PADDING, "[grow]", "[]16[0:pref,grow]20[]"));
     contentPanel.setOpaque(true);
     contentPanel.setBackground(DtaqColors.SURFACE);
-    contentPanel.putClientProperty(FlatClientProperties.STYLE, "arc: " + DtaqSpacing.RADIUS_DIALOG * 2);
-    contentPanel.setBorder(new FlatLineBorder(
-        new Insets(1, 1, 1, 1), DtaqColors.BORDER, 1f, DtaqSpacing.RADIUS_DIALOG * 2));
-    contentPanel.addMouseListener(new MouseAdapter() { });
+    contentPanel.setBorder(BorderFactory.createLineBorder(DtaqColors.BORDER));
 
     contentPanel.add(buildHeader(titleText, subtitleText), "growx, wrap");
 
     bodyPanel = new JPanel(new MigLayout("fillx, insets 0", "[grow]", "[]"));
     bodyPanel.setOpaque(false);
-    bodyScroll = new JScrollPane(new ViewportPanel(bodyPanel) {
-      { setOpaque(false); }
-    });
+    ViewportPanel viewport = new ViewportPanel(bodyPanel);
+    viewport.setOpaque(false);
+    JScrollPane bodyScroll = new JScrollPane(viewport);
     bodyScroll.setBorder(null);
     bodyScroll.setOpaque(false);
     bodyScroll.getViewport().setOpaque(false);
     bodyScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-    contentPanel.add(bodyScroll, "growx, hmin 0, hmax 480, wrap");
+    contentPanel.add(bodyScroll, "grow, hmin 0, wrap");
 
     footerPanel = new JPanel(new MigLayout("fillx, insets 0", "[grow]", "[]16[]"));
     footerPanel.setOpaque(false);
+    actionRow = new JPanel(new MigLayout("", "[]", "[]"));
+    actionRow.setOpaque(false);
     contentPanel.add(footerPanel, "growx");
-
-    overlayPanel.add(contentPanel, "center");
-    setContentPane(overlayPanel);
+    setContentPane(contentPanel);
 
     getRootPane().registerKeyboardAction(
         e -> requestClose(),
         KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
         JComponent.WHEN_IN_FOCUSED_WINDOW);
-
-    if (parent != null) {
-      setBounds(parent.getBounds());
-    } else {
-      pack();
-      setLocationRelativeTo(null);
-    }
-    addComponentListener(new java.awt.event.ComponentAdapter() {
-      @Override
-      public void componentResized(java.awt.event.ComponentEvent e) {
-        fitBody();
-      }
-    });
   }
 
   private JPanel buildHeader(String titleText, String subtitleText) {
@@ -158,13 +124,9 @@ public class ModalDialog extends JDialog {
     return header;
   }
 
-  /** Yêu cầu đóng hộp thoại (nút ×, phím Esc, bấm nền). Lớp con ghi đè để chặn khi đang xử lý. */
+  /** Yêu cầu đóng hộp thoại bằng nút ×, phím Esc hoặc lệnh đóng cửa sổ của hệ điều hành. */
   protected void requestClose() {
     dispose();
-  }
-
-  public void setCloseOnOverlayClick(boolean closeOnOverlayClick) {
-    this.closeOnOverlayClick = closeOnOverlayClick;
   }
 
   public JPanel getBody() {
@@ -174,36 +136,19 @@ public class ModalDialog extends JDialog {
   public void setActions(JComponent... actions) {
     footerPanel.removeAll();
     footerPanel.add(new JSeparator(), "growx, wrap");
-    JPanel actionRow = new JPanel(new MigLayout("insets 0, gap 8, alignx right", "[]", "[]"));
-    actionRow.setOpaque(false);
+    actionRow.removeAll();
     for (JComponent action : actions) {
+      if (action instanceof DtaqButton button) {
+        button.useDialogInteractionStyle();
+      }
       actionRow.add(action);
     }
-    actionRow.addComponentListener(new java.awt.event.ComponentAdapter() {
-      @Override
-      public void componentResized(java.awt.event.ComponentEvent e) {
-        int widest = 1;
-        for (JComponent action : actions) {
-          widest = Math.max(widest, action.getPreferredSize().width + 8);
-        }
-        int columns = Math.max(1, Math.min(actions.length, actionRow.getWidth() / widest));
-        ((MigLayout) actionRow.getLayout()).setLayoutConstraints(
-            "insets 0, gap 8, alignx right, wrap " + columns);
-        actionRow.revalidate();
-        fitBody();
-      }
-    });
     footerPanel.add(actionRow, "growx");
+    if (isShowing()) {
+      fitToOwner();
+    }
     footerPanel.revalidate();
     footerPanel.repaint();
-  }
-
-  private void fitBody() {
-    int reserve = 2 * DtaqSpacing.DIALOG_MARGIN + 50 + 36
-        + contentPanel.getComponent(0).getPreferredSize().height + footerPanel.getPreferredSize().height;
-    ((MigLayout) contentPanel.getLayout()).setComponentConstraints(bodyScroll,
-        "growx, hmin 0, hmax " + Math.max(0, getHeight() - reserve) + ", wrap");
-    contentPanel.revalidate();
   }
 
   /** Nút mặc định: được kích hoạt khi nhấn Enter. */
@@ -213,18 +158,59 @@ public class ModalDialog extends JDialog {
 
   @Override
   public void setVisible(boolean visible) {
-    if (visible) {
-      Container owner = getOwner();
-      if (owner != null) {
-        setBounds(owner.getBounds());
-      } else {
-        pack();
-        Responsive.fitWindow(this, getSize(), new Dimension(0, 0));
-      }
-      fitBody();
-      SwingUtilities.invokeLater(this::focusFirstInput);
+    if (!visible || isVisible()) {
+      super.setVisible(visible);
+      return;
     }
-    super.setVisible(visible);
+
+    var owner = getOwner();
+    fitToOwner();
+    OwnerOverlay overlay = owner instanceof RootPaneContainer root && owner.isShowing()
+        ? OwnerOverlay.install(root.getLayeredPane()) : null;
+    try {
+      SwingUtilities.invokeLater(this::focusFirstInput);
+      super.setVisible(true);
+    } finally {
+      if (overlay != null) {
+        overlay.release();
+      }
+    }
+  }
+
+  private void fitToOwner() {
+    var owner = getOwner();
+    var config = owner != null && owner.isShowing()
+        ? owner.getGraphicsConfiguration() : getGraphicsConfiguration();
+    Rectangle area = config.getBounds();
+    Insets screen = Toolkit.getDefaultToolkit().getScreenInsets(config);
+    area.setBounds(area.x + screen.left, area.y + screen.top,
+        area.width - screen.left - screen.right, area.height - screen.top - screen.bottom);
+    if (owner != null && owner.isShowing()) {
+      Rectangle visibleOwner = area.intersection(owner.getBounds());
+      if (!visibleOwner.isEmpty()) {
+        area = visibleOwner;
+      }
+    }
+
+    int margin = DtaqSpacing.DIALOG_MARGIN;
+    int width = Math.min(preferredWidth, Math.max(1, area.width - 2 * margin));
+    wrapActions(width);
+    contentPanel.setSize(width, contentPanel.getHeight());
+    Dimension preferred = contentPanel.getPreferredSize();
+    int height = Math.min(preferred.height, Math.max(1, area.height - 2 * margin));
+    setBounds(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height);
+  }
+
+  private void wrapActions(int width) {
+    Insets border = contentPanel.getInsets();
+    int available = width - 2 * CONTENT_PADDING - border.left - border.right;
+    int widestAction = 1;
+    for (Component action : actionRow.getComponents()) {
+      widestAction = Math.max(widestAction, action.getPreferredSize().width + ACTION_GAP);
+    }
+    int columns = Math.max(1, Math.min(actionRow.getComponentCount(), (available + ACTION_GAP) / widestAction));
+    ((MigLayout) actionRow.getLayout()).setLayoutConstraints(
+        "insets 0, gap " + ACTION_GAP + ", alignx right, wrap " + columns);
   }
 
   private void focusFirstInput() {
@@ -248,5 +234,55 @@ public class ModalDialog extends JDialog {
       }
     }
     return null;
+  }
+
+  private static final class OwnerOverlay extends JComponent {
+    private final JLayeredPane host;
+    private final ComponentAdapter resizeListener;
+    // Hộp thoại lồng nhau dùng cùng một lớp phủ cho tới khi hộp thoại cuối cùng đóng.
+    private int users = 1;
+
+    private OwnerOverlay(JLayeredPane host) {
+      this.host = host;
+      setOpaque(false);
+      resizeListener = new ComponentAdapter() {
+        @Override
+        public void componentResized(ComponentEvent e) {
+          fitHost();
+        }
+      };
+      host.add(this, JLayeredPane.DRAG_LAYER);
+      host.addComponentListener(resizeListener);
+      fitHost();
+      host.repaint();
+    }
+
+    private static OwnerOverlay install(JLayeredPane host) {
+      for (Component component : host.getComponentsInLayer(JLayeredPane.DRAG_LAYER)) {
+        if (component instanceof OwnerOverlay overlay) {
+          overlay.users++;
+          return overlay;
+        }
+      }
+      return new OwnerOverlay(host);
+    }
+
+    private void fitHost() {
+      setBounds(0, 0, host.getWidth(), host.getHeight());
+    }
+
+    private void release() {
+      if (--users == 0) {
+        host.removeComponentListener(resizeListener);
+        host.remove(this);
+        host.repaint();
+      }
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+      g.setColor(DtaqColors.OVERLAY);
+      g.fillRect(0, 0, getWidth(), getHeight());
+    }
   }
 }

@@ -6,7 +6,9 @@ import com.dtaq.retail.ui.theme.DtaqIcons;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import com.dtaq.retail.ui.theme.DtaqStyles;
 import com.formdev.flatlaf.FlatClientProperties;
+import com.formdev.flatlaf.ui.FlatButtonUI;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
@@ -14,7 +16,10 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
 import java.awt.RenderingHints;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.geom.RoundRectangle2D;
+import javax.swing.Icon;
 import javax.swing.JButton;
 
 /**
@@ -41,7 +46,10 @@ public class DtaqButton extends JButton {
   private final boolean small;
   private String shortcutKey;
   private boolean busy;
+  private boolean dialogAction;
   private String idleText;
+  private String variantStyle;
+  private String primaryIconName;
 
   public DtaqButton(String text, Variant variant) {
     this(text, variant, false);
@@ -51,7 +59,6 @@ public class DtaqButton extends JButton {
     super(text);
     this.variant = variant;
     this.small = small
-        || variant == Variant.DANGER_SOFT
         || variant == Variant.SEGMENTED_ACTIVE
         || variant == Variant.SEGMENTED_INACTIVE;
     setFocusPainted(false);
@@ -66,7 +73,8 @@ public class DtaqButton extends JButton {
   public static DtaqButton primary(String text, String iconName) {
     DtaqButton btn = new DtaqButton(text, Variant.PRIMARY);
     if (iconName != null) {
-      btn.setIcon(DtaqIcons.icon(iconName, 17, Color.WHITE));
+      btn.primaryIconName = iconName;
+      btn.setIcon(DtaqIcons.icon(iconName, 17, DtaqColors.SURFACE));
       btn.setIconTextGap(10);
     }
     return btn;
@@ -117,10 +125,10 @@ public class DtaqButton extends JButton {
 
   public void setShortcutKey(String key) {
     this.shortcutKey = key;
-    // Chừa lề phải cho nhãn phím tắt để chữ của nút không bị đè
+    // Chỉ chừa lề phải cho nhãn phím tắt (không chừa đối xứng) để nút không thừa khoảng trống bên trái.
     int reserved = (key == null || key.isEmpty())
         ? 0 : getFontMetrics(DtaqFonts.KBD).stringWidth(key) + KBD_PADDING * 2 + KBD_GAP;
-    setMargin(new Insets(2, 14 + reserved, 2, 14 + reserved));
+    setMargin(new Insets(2, 14, 2, 14 + reserved));
     revalidate();
     repaint();
   }
@@ -147,6 +155,52 @@ public class DtaqButton extends JButton {
     return busy;
   }
 
+  void useDialogInteractionStyle() {
+    if (!dialogAction) {
+      dialogAction = true;
+      setFocusPainted(true);
+      if (primaryIconName != null) {
+        setIcon(dialogPrimaryIcon(primaryIconName));
+      }
+      addFocusListener(new FocusAdapter() {
+        @Override
+        public void focusGained(FocusEvent e) {
+          updateStyle();
+        }
+
+        @Override
+        public void focusLost(FocusEvent e) {
+          updateStyle();
+        }
+      });
+      updateStyle();
+    }
+  }
+
+  private Icon dialogPrimaryIcon(String name) {
+    Icon light = DtaqIcons.icon(name, 17, DtaqColors.SURFACE);
+    Icon dark = DtaqIcons.icon(name, 17, DtaqColors.TEXT);
+    return new Icon() {
+      @Override
+      public void paintIcon(Component c, Graphics g, int x, int y) {
+        Color color = FlatButtonUI.buttonStateColor(c, DtaqColors.SURFACE, DtaqColors.SURFACE,
+            DtaqColors.TEXT, DtaqColors.TEXT, DtaqColors.SURFACE);
+        Icon icon = DtaqColors.TEXT.equals(color) ? dark : light;
+        icon.paintIcon(c, g, x, y);
+      }
+
+      @Override
+      public int getIconWidth() {
+        return light.getIconWidth();
+      }
+
+      @Override
+      public int getIconHeight() {
+        return light.getIconHeight();
+      }
+    };
+  }
+
   private void applyVariant() {
     String extra = small ? DtaqStyles.SMALL_BUTTON_EXTRA : "";
     setFont(small ? DtaqFonts.SMALL_BUTTON : DtaqFonts.BUTTON);
@@ -160,11 +214,12 @@ public class DtaqButton extends JButton {
       case SEGMENTED_ACTIVE -> setStyle(
           "background: " + DtaqStyles.hex(DtaqColors.PRIMARY_SOFT)
               + "; foreground: " + DtaqStyles.hex(DtaqColors.PRIMARY_STRONG)
-              + "; borderWidth: 0; arc: 6" + extra);
+              + "; borderWidth: 0; arc: 12" + extra);
       case SEGMENTED_INACTIVE -> setStyle(DtaqStyles.BUTTON_SECONDARY
           + "; foreground: " + DtaqStyles.hex(DtaqColors.TEXT_MUTED) + extra);
       case LINK -> {
         setFont(DtaqFonts.CAPTION);
+        setStyle(null);
         setForeground(DtaqColors.PRIMARY);
         setBorderPainted(false);
         setContentAreaFilled(false);
@@ -173,6 +228,24 @@ public class DtaqButton extends JButton {
   }
 
   private void setStyle(String style) {
+    variantStyle = style;
+    updateStyle();
+  }
+
+  private void updateStyle() {
+    String style = variantStyle;
+    if (dialogAction && style != null) {
+      style += "; hoverForeground: " + DtaqStyles.hex(DtaqColors.TEXT);
+      if (variant == Variant.PRIMARY) {
+        style += "; hoverBackground: " + DtaqStyles.hex(DtaqColors.PRIMARY_SOFT)
+            + "; pressedForeground: " + DtaqStyles.hex(DtaqColors.SURFACE);
+      } else {
+        style += "; pressedForeground: " + DtaqStyles.hex(DtaqColors.TEXT);
+      }
+      if (isFocusOwner()) {
+        style += DtaqStyles.DIALOG_ACTION_FOCUSED;
+      }
+    }
     putClientProperty(FlatClientProperties.STYLE, style);
   }
 
@@ -215,7 +288,7 @@ public class DtaqButton extends JButton {
     int boxH = fm.getHeight() + 2;
     int x = getWidth() - boxW - KBD_GAP;
     int y = (getHeight() - boxH) / 2;
-    g2.setColor(new Color(keyColor.getRed(), keyColor.getGreen(), keyColor.getBlue(), 110));
+    g2.setColor(DtaqColors.alpha(keyColor, 0.43f));
     g2.draw(new RoundRectangle2D.Float(x + 0.5f, y + 0.5f, boxW - 1, boxH - 1, 6, 6));
     g2.setColor(keyColor);
     g2.drawString(shortcutKey, x + KBD_PADDING, y + 1 + fm.getAscent());

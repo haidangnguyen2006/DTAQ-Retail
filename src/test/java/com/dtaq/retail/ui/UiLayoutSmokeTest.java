@@ -1,5 +1,6 @@
 package com.dtaq.retail.ui;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,28 +13,36 @@ import com.dtaq.retail.dao.PasswordResetDao;
 import com.dtaq.retail.entity.LoaiQuyen;
 import com.dtaq.retail.entity.NhanVien;
 import com.dtaq.retail.session.CurrentSession;
+import com.dtaq.retail.ui.component.ConfirmDialog;
 import com.dtaq.retail.ui.component.DtaqButton;
 import com.dtaq.retail.ui.component.FormField;
 import com.dtaq.retail.ui.component.ModalDialog;
 import com.dtaq.retail.ui.component.PageHeader;
+import com.dtaq.retail.ui.page.invoice.InvoiceReceiptDialog;
 import com.dtaq.retail.ui.page.invoice.InvoiceTotals;
+import com.dtaq.retail.ui.page.backup.ProgressDialog;
 import com.dtaq.retail.ui.page.invoice.RetailInvoicePage;
 import com.dtaq.retail.ui.shell.AppShellFrame;
 import com.dtaq.retail.ui.shell.Page;
+import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqTheme;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.Rectangle;
 import java.awt.Window;
+import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -41,6 +50,8 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
+import javax.swing.JPanel;
+import javax.swing.JTable;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -208,6 +219,139 @@ class UiLayoutSmokeTest {
       escape.actionPerformed(new java.awt.event.ActionEvent(dialog[0], 0, "escape"));
       assertFalse(dialog[0].isShowing());
     });
+  }
+
+  @Test
+  void paidReceiptKeepsAllRowsWhenProductNamesWrap() throws Exception {
+    InvoiceReceiptDialog[] receipt = new InvoiceReceiptDialog[1];
+    SwingUtilities.invokeAndWait(() -> {
+      JFrame owner = new JFrame();
+      owner.setSize(1000, 800);
+      owner.setVisible(true);
+      receipt[0] = new InvoiceReceiptDialog(owner, null);
+      receipt[0].render(new InvoiceReceiptDialog.ReceiptData(
+          "DTAQ Retail", null, null, "HD-TEST", LocalDateTime.of(2026, 12, 2, 17, 30),
+          "Nguyễn Minh Anh", "KH-TEST", "0900000000", "TP.HCM", "Nhân viên DTAQ",
+          List.of(
+              new InvoiceReceiptDialog.ReceiptItem(1, "TV-01",
+                  "Tivi Samsung Crystal UHD 55 inch & bộ điều khiển thông minh", "Chiếc",
+                  1, 1000, "10%", 1100),
+              new InvoiceReceiptDialog.ReceiptItem(2, "TV-02", "Tivi", "Chiếc", 1, 1000, "10%", 1100)),
+          2000, 200, 2200, 2200, 0, 0));
+      SwingUtilities.invokeLater(() -> receipt[0].setVisible(true));
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      JTable table = (JTable) find(receipt[0].getBody(), c -> c instanceof JTable);
+      assertNotNull(table);
+      assertTrue(table.getRowHeight(0) > table.getRowHeight(1));
+      Rectangle lastCell = table.getCellRect(1, 2, true);
+      assertTrue(lastCell.y + lastCell.height <= table.getHeight(),
+          "Khung bảng phải đủ chỗ cho dòng sản phẩm tiếp theo");
+    });
+  }
+
+  @Test
+  void modalKeepsOwnerVisibleAndNestedConfirmUsesOneOverlay() throws Exception {
+    AtomicInteger confirmations = new AtomicInteger();
+    JFrame[] owner = new JFrame[1];
+    ModalDialog[] parentDialog = new ModalDialog[1];
+    Color background = new Color(0xf0c070);
+    SwingUtilities.invokeAndWait(() -> {
+      owner[0] = new JFrame();
+      JPanel page = new JPanel();
+      page.setBackground(background);
+      owner[0].setContentPane(page);
+      owner[0].setSize(800, 600);
+      owner[0].setVisible(true);
+      parentDialog[0] = new ModalDialog(owner[0], "Hộp thoại cha", null, 440);
+      parentDialog[0].getBody().add(new JLabel("Nội dung"));
+      SwingUtilities.invokeLater(() -> parentDialog[0].setVisible(true));
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(parentDialog[0].isModal());
+      assertEquals(255, parentDialog[0].getBackground().getAlpha());
+      assertTrue(parentDialog[0].getWidth() < owner[0].getWidth());
+      assertTrue(parentDialog[0].getHeight() < owner[0].getHeight());
+      assertEquals(dimmed(background), ownerPixel(owner[0]));
+      SwingUtilities.invokeLater(() -> ConfirmDialog.confirm(parentDialog[0],
+          "Đăng xuất", "Bạn có chắc muốn đăng xuất?", "Đăng xuất", confirmations::incrementAndGet));
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(dimmed(background), ownerPixel(owner[0]));
+      ModalDialog confirm = visibleDialog("Đăng xuất");
+      assertEquals(button(confirm, "Đăng xuất"), confirm.getRootPane().getDefaultButton());
+      button(confirm, "Hủy").doClick(0);
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(0, confirmations.get());
+      assertTrue(parentDialog[0].isShowing());
+      assertEquals(dimmed(background), ownerPixel(owner[0]));
+      SwingUtilities.invokeLater(() -> ConfirmDialog.confirm(parentDialog[0],
+          "Đăng xuất", "Bạn có chắc muốn đăng xuất?", "Đăng xuất", confirmations::incrementAndGet));
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      button(visibleDialog("Đăng xuất"), "Đăng xuất").doClick(0);
+      parentDialog[0].dispose();
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(1, confirmations.get());
+      assertEquals(background.getRGB(), ownerPixel(owner[0]));
+    });
+  }
+
+  @Test
+  void progressDialogStaysOpenOnSystemCloseUntilWorkerFinishes() throws Exception {
+    ProgressDialog[] progress = new ProgressDialog[1];
+    SwingUtilities.invokeAndWait(() -> {
+      JFrame owner = new JFrame();
+      owner.setSize(800, 600);
+      owner.setVisible(true);
+      progress[0] = new ProgressDialog(owner, "Đang sao lưu dữ liệu");
+      progress[0].setStage("Đang tạo bản sao lưu...");
+      SwingUtilities.invokeLater(() -> progress[0].setVisible(true));
+    });
+    settle();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(progress[0].isShowing());
+      progress[0].dispatchEvent(new WindowEvent(progress[0], WindowEvent.WINDOW_CLOSING));
+      assertTrue(progress[0].isShowing());
+      progress[0].finish();
+      assertFalse(progress[0].isShowing());
+    });
+  }
+
+  private static int ownerPixel(JFrame owner) {
+    BufferedImage image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+    Graphics2D graphics = image.createGraphics();
+    owner.getLayeredPane().printAll(graphics);
+    graphics.dispose();
+    return image.getRGB(0, 0);
+  }
+
+  private static int dimmed(Color background) {
+    BufferedImage image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+    Graphics2D graphics = image.createGraphics();
+    graphics.setColor(background);
+    graphics.fillRect(0, 0, 1, 1);
+    graphics.setColor(DtaqColors.OVERLAY);
+    graphics.fillRect(0, 0, 1, 1);
+    graphics.dispose();
+    return image.getRGB(0, 0);
+  }
+
+  private static ModalDialog visibleDialog(String title) {
+    for (Window window : Window.getWindows()) {
+      if (window instanceof ModalDialog dialog && dialog.isShowing() && title.equals(dialog.getTitle())) {
+        return dialog;
+      }
+    }
+    throw new AssertionError("Không thấy hộp thoại: " + title);
   }
 
   private static void checkButtons(Component component) {

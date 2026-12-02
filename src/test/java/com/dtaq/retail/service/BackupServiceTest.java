@@ -142,7 +142,7 @@ class BackupServiceTest {
 
     BackupException loi = assertThrows(BackupException.class, () -> service.kiemTra(banGhi));
 
-    assertTrue(loi.getMessage().contains("SHA-256"), loi.getMessage());
+    assertTrue(loi.getMessage().contains("Tệp sao lưu đã bị thay đổi"), loi.getMessage());
   }
 
   @Test
@@ -153,14 +153,13 @@ class BackupServiceTest {
     BackupException loi = assertThrows(BackupException.class,
         () -> service.saoLuu(LoaiSaoLuu.MANUAL, "NV-2"));
 
-    assertTrue(loi.getMessage().startsWith("Sao lưu thất bại: "), loi.getMessage());
-    assertTrue(loi.getMessage().contains("lỗi giả lập"), loi.getMessage());
+    assertEquals("Không thể tạo bản sao lưu. Vui lòng thử lại.", loi.getMessage());
 
     List<BackupRecord> danhSach = store.danhSach();
     assertEquals(1, danhSach.size());
     BackupRecord thatBai = danhSach.get(0);
     assertEquals(TrangThaiSaoLuu.FAILED, thatBai.trangThai());
-    assertTrue(thatBai.thongBao().contains("lỗi giả lập"), thatBai.thongBao());
+    assertEquals("Không thể tạo bản sao lưu", thatBai.thongBao());
     assertEquals(0L, thatBai.fileSize());
     assertNull(thatBai.sha256());
     assertFalse(Files.exists(thatBai.filePath()), "không được để lại tệp dump thất bại");

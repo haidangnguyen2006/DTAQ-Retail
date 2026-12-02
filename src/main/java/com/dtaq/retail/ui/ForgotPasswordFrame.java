@@ -74,7 +74,15 @@ public final class ForgotPasswordFrame extends JFrame {
     this.controller = Objects.requireNonNull(controller, "controller");
     this.navigator = Objects.requireNonNull(navigator, "navigator");
 
-    setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+    setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+    addWindowListener(new java.awt.event.WindowAdapter() {
+      @Override
+      public void windowClosing(java.awt.event.WindowEvent e) {
+        if (!isBusy()) {
+          navigator.showLogin();
+        }
+      }
+    });
     setResizable(true);
     setLayout(new MigLayout("fill, insets 0", "[40%,fill][60%,fill]", "[grow,fill]"));
     getContentPane().setBackground(DtaqColors.SURFACE);
@@ -119,7 +127,7 @@ public final class ForgotPasswordFrame extends JFrame {
     greeting.setOpaque(false);
     JLabel eyebrow = new JLabel("QUÊN MẬT KHẨU");
     eyebrow.setFont(DtaqFonts.EYEBROW);
-    eyebrow.setForeground(DtaqColors.PRIMARY);
+    eyebrow.setForeground(DtaqColors.TEXT_MUTED);
     greeting.add(eyebrow, "wrap");
     JLabel title = new JLabel("Cập nhật mật khẩu");
     title.setFont(DtaqFonts.DISPLAY);

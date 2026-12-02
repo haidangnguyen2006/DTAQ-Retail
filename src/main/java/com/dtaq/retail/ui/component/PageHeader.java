@@ -14,7 +14,8 @@ public class PageHeader extends JPanel {
 
   private final JLabel titleLabel = new JLabel();
   private final JLabel subtitleLabel = new JLabel();
-  private final JPanel trailingPanel = new JPanel(new MigLayout("insets 0, gapx 10", "[]", "[]"));
+  // hidemode 3 để nút bị ẩn theo phân quyền (vd. Thêm khuyến mãi với bán hàng) không chừa khoảng trống bên phải.
+  private final JPanel trailingPanel = new JPanel(new MigLayout("insets 0, gapx 10, hidemode 3", "[]", "[]"));
 
   @Override
   public java.awt.Dimension getMinimumSize() {
@@ -25,18 +26,18 @@ public class PageHeader extends JPanel {
     super(new MigLayout("fillx, insets 0", "[grow][]", "[]"));
     setOpaque(false);
 
-    JPanel titleBlock = new JPanel(new MigLayout("fillx, insets 0", "[0:pref,grow]", "[]6[]"));
+    JPanel titleBlock = new JPanel(new MigLayout("fillx, insets 0, hidemode 3", "[0:pref,grow]", "[]"));
     titleBlock.setOpaque(false);
 
     titleLabel.setText(titleText);
     titleLabel.setFont(DtaqFonts.PAGE_TITLE);
     titleLabel.setForeground(DtaqColors.TEXT);
-    titleBlock.add(titleLabel, "wrap");
+    titleBlock.add(titleLabel, "growx, wmin 0, wrap");
 
     subtitleLabel.setFont(DtaqFonts.BODY_14);
     subtitleLabel.setForeground(DtaqColors.TEXT_MUTED);
     setSubtitle(subtitleText);
-    titleBlock.add(subtitleLabel, "wrap");
+    titleBlock.add(subtitleLabel, "growx, wmin 0, gaptop 4");
 
     add(titleBlock, "growx, aligny center");
 

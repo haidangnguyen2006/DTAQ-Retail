@@ -10,6 +10,9 @@ import com.dtaq.retail.dao.ThongKeNhanVienDao.DieuChinhDoiChieu;
 import com.dtaq.retail.dao.ThongKeNhanVienDao.DongThongKeNhanVien;
 import com.dtaq.retail.dao.ThongKeNhanVienDao.HoaDonDoiChieu;
 import com.dtaq.retail.entity.NhanVien;
+import com.dtaq.retail.ui.component.ExcelFileChoosers;
+import com.dtaq.retail.ui.component.Pagination;
+import com.dtaq.retail.ui.component.PagedLoader;
 import com.dtaq.retail.ui.component.BarChartPanel;
 import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.ConfirmDialog;
@@ -29,6 +32,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.PersonNames;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
@@ -45,14 +49,16 @@ import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.ActionMap;
 import javax.swing.DefaultComboBoxModel;
+import javax.swing.InputMap;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingWorker;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 import net.miginfocom.swing.MigLayout;
 import org.slf4j.Logger;
@@ -82,17 +88,20 @@ public final class SalesByEmployeePage implements Page {
   private final JPanel view;
   private final KyBaoCaoFilter kyFilter = new KyBaoCaoFilter();
   private final FormField nhanVienField = FormField.combo("Phạm vi nhân viên", new LuaChon[] {TAT_CA});
-  private final DtaqButton exportBtn = DtaqButton.secondary("Xuất Excel");
-  private final KpiCard kpiSauDieuChinh = new KpiCard("Doanh số thực", "—", "Sau điều chỉnh đổi/trả");
-  private final KpiCard kpiHoaDon = new KpiCard("Số hóa đơn", "—", "Hóa đơn đã thanh toán trong kỳ");
-  private final KpiCard kpiTrungBinh = new KpiCard("TB mỗi hóa đơn", "—", "Doanh số thực / số hóa đơn");
-  private final KpiCard kpiDieuChinh = new KpiCard("Hàng trả trừ doanh số", "—", "Phiếu trả hoàn tất trong kỳ");
+  private final DtaqButton exportBtn = DtaqButton.secondary("Xuất Excel", "download");
+  private final KpiCard kpiSauDieuChinh = new KpiCard("Doanh số thực", "—", "Sau điều chỉnh đổi/trả").withIcon("trending-up", com.dtaq.retail.ui.theme.DtaqColors.CHART_1);
+  private final KpiCard kpiHoaDon = new KpiCard("Số hóa đơn", "—", "Hóa đơn đã thanh toán trong kỳ").withIcon("receipt-text", com.dtaq.retail.ui.theme.DtaqColors.CHART_5);
+  private final KpiCard kpiTrungBinh = new KpiCard("TB mỗi hóa đơn", "—", "Doanh số thực / số hóa đơn").withIcon("chart-column", com.dtaq.retail.ui.theme.DtaqColors.CHART_3);
+  private final KpiCard kpiDieuChinh = new KpiCard("Hàng trả trừ doanh số", "—", "Phiếu trả hoàn tất trong kỳ").withIcon("corner-down-left", com.dtaq.retail.ui.theme.DtaqColors.CHART_2);
   private final BarChartPanel chart = new BarChartPanel();
   private final JPanel insightList = new JPanel(new MigLayout("fillx, insets 0, wrap 1", "[grow,fill]", "[]8[]"));
   private final DefaultTableModel tableModel = DataTable.readOnlyModel(new String[] {
       "Mã nhân viên", "Họ và tên", "Số hóa đơn", "Doanh số trước thuế (VND)",
       "Điều chỉnh đổi/trả (VND)", "Sau điều chỉnh (VND)", "TB/hóa đơn (VND)", "Tỉ lệ trả",
       "Tỉ trọng", "Thao tác"}, 9);
+  private final Pagination trangPagination = new Pagination();
+  private final PagedLoader<DongThongKeNhanVien> trang =
+      new PagedLoader<>(trangPagination, 20, "nhân viên", this::veTrang);
   private final DataTable dataTable = new DataTable(tableModel, 52);
   private final StatefulView tableState;
   /** Dòng đang hiển thị, sắp theo doanh số thực giảm dần; chỉ số dòng bảng tham chiếu danh sách này. */
@@ -118,17 +127,19 @@ public final class SalesByEmployeePage implements Page {
     view.setBackground(DtaqColors.BG_APP);
 
     PageHeader header = new PageHeader("Thống kê doanh số theo nhân viên", null);
+    exportBtn.setShortcutKey("Ctrl+E");
     exportBtn.setEnabled(false);
     exportBtn.addActionListener(e -> exportReport());
     header.setTrailing(exportBtn);
     view.add(header, "growx, wrap");
 
     Card filterCard = Card.standard();
-    // Hai cột cùng cấu trúc nhãn – ô – dòng thông báo nên căn đỉnh là thẳng hàng.
-    JPanel phamViRow = new JPanel(new MigLayout("insets 0", "[320!]16[]", "[top]"));
+    // Hai cột cùng cấu trúc nhãn – điều khiển – khoảng đệm dưới nên căn đỉnh là thẳng hàng.
+    JPanel phamViRow = new JPanel(new MigLayout("fillx, insets 0", "[240:280:320,fill]16[grow]", "[top]"));
     phamViRow.setOpaque(false);
+    nhanVienField.setShortcut("F2");
     phamViRow.add(nhanVienField, "growx");
-    phamViRow.add(buildPresetField());
+    phamViRow.add(buildPresetField(), "growx");
     filterCard.add(phamViRow, "growx, wrap");
     filterCard.add(kyFilter, "growx");
     kyFilter.setOnApply(this::loadReport);
@@ -175,49 +186,81 @@ public final class SalesByEmployeePage implements Page {
 
     Card tableCard = Card.section("Chi tiết theo nhân viên",
         "Sắp theo doanh số thực giảm dần • nhấp đúp một dòng để đối chiếu hóa đơn", null);
-    tableCard.add(tableState, "growx");
+    tableCard.add(tableState, "growx, wrap");
+    tableCard.add(trangPagination, "growx");
     view.add(tableCard, "growx");
   }
 
   /**
-   * Nút chọn nhanh kỳ hay dùng, bọc trong {@link FormField} có nhãn "Chọn nhanh" để thẳng hàng với
-   * ô phạm vi nhân viên bên cạnh; vẫn có thể nhập tay từ ngày – đến ngày.
+   * Nút chọn nhanh kỳ hay dùng, đặt thẳng hàng với ô phạm vi nhân viên bên cạnh và không bị co cắt
+   * nút khi màn hình hẹp.
    */
-  private FormField buildPresetField() {
-    JPanel row = new JPanel(new MigLayout("insets 0, gapx 8", "", "[]"));
+  private JPanel buildPresetField() {
+    JPanel block = new JPanel(new MigLayout(
+        "fillx, insets 0", "[grow]", "[]" + DtaqSpacing.FIELD_LABEL_GAP + "[]"));
+    block.setOpaque(false);
+    JLabel label = new JLabel("Chọn nhanh");
+    label.setFont(DtaqFonts.LABEL);
+    label.setForeground(DtaqColors.TEXT);
+    block.add(label, "wrap");
+
+    JPanel row = new JPanel(new MigLayout("insets 0, gapx 6, gapy 6, aligny center", "", "[center]"));
     row.setOpaque(false);
-    // Đặt sẵn style rỗng để FormField không gán style ô nhập văn bản cho JPanel.
-    row.putClientProperty(com.formdev.flatlaf.FlatClientProperties.STYLE, "");
-    LocalDate homNay = LocalDate.now();
-    addPreset(row, "Hôm nay", homNay, homNay);
-    addPreset(row, "7 ngày", homNay.minusDays(6), homNay);
-    addPreset(row, "Tháng này", homNay.withDayOfMonth(1), homNay);
-    LocalDate dauThangTruoc = homNay.minusMonths(1).withDayOfMonth(1);
-    addPreset(row, "Tháng trước", dauThangTruoc, dauThangTruoc.withDayOfMonth(dauThangTruoc.lengthOfMonth()));
-    addPreset(row, "Năm nay", homNay.withDayOfYear(1), homNay);
-    return new FormField("Chọn nhanh", row);
+    addPreset(row, "Hôm nay", () -> {
+      LocalDate homNay = LocalDate.now();
+      return new DateRange(homNay, homNay);
+    });
+    addPreset(row, "7 ngày", () -> {
+      LocalDate homNay = LocalDate.now();
+      return new DateRange(homNay.minusDays(6), homNay);
+    });
+    addPreset(row, "Tháng này", () -> {
+      LocalDate homNay = LocalDate.now();
+      return new DateRange(homNay.withDayOfMonth(1), homNay);
+    });
+    addPreset(row, "Tháng trước", () -> {
+      LocalDate dauThangTruoc = LocalDate.now().minusMonths(1).withDayOfMonth(1);
+      return new DateRange(dauThangTruoc, dauThangTruoc.withDayOfMonth(dauThangTruoc.lengthOfMonth()));
+    });
+    addPreset(row, "Năm nay", () -> {
+      LocalDate homNay = LocalDate.now();
+      return new DateRange(homNay.withDayOfYear(1), homNay);
+    });
+    block.add(row, "growx, hmin " + DtaqSpacing.CONTROL_H);
+    return block;
   }
 
-  private void addPreset(JPanel row, String nhan, LocalDate tu, LocalDate den) {
-    DtaqButton nut = DtaqButton.secondary(nhan);
+  private void addPreset(JPanel row, String nhan, Supplier<DateRange> kySupplier) {
+    // Dạng chip nhỏ, căn giữa theo chiều cao ô nhập bên cạnh.
+    DtaqButton nut = DtaqButton.secondarySmall(nhan);
     nut.addActionListener(e -> {
-      kyFilter.setDateRange(tu, den);
+      DateRange ky = kySupplier.get();
+      kyFilter.setDateRange(ky.tuNgay(), ky.denNgay());
       kyFilter.apply();
     });
-    row.add(nut, "h 36!");
+    row.add(nut);
   }
 
   // ---------------------------------------------------------------- tải dữ liệu
 
   private void loadNhanVien() {
+    LuaChon dangChon = (LuaChon) combo().getSelectedItem();
+    String maDangChon = dangChon == null ? null : dangChon.maNV();
     run(controller::danhSachNhanVien, nhanViens -> {
       List<LuaChon> luaChon = new ArrayList<>();
       luaChon.add(TAT_CA);
+      LuaChon chonLai = TAT_CA;
       for (NhanVien nv : nhanViens) {
-        luaChon.add(new LuaChon(nv.maNV(), nv.maNV() + " • " + nv.hoTen()
-            + (nv.trangThaiHoatDong() ? "" : " (đã khóa)")));
+        LuaChon item = new LuaChon(nv.maNV(), nv.maNV() + " • " + nv.hoTen()
+            + (nv.trangThaiHoatDong() ? "" : " (đã khóa)"));
+        luaChon.add(item);
+        if (maDangChon != null && maDangChon.equals(nv.maNV())) {
+          chonLai = item;
+        }
       }
-      combo().setModel(new DefaultComboBoxModel<>(luaChon.toArray(new LuaChon[0])));
+      DefaultComboBoxModel<LuaChon> model = new DefaultComboBoxModel<>(luaChon.toArray(new LuaChon[0]));
+      model.setSelectedItem(chonLai);
+      combo().setModel(model);
       daTaiNhanVien = true;
     }, message -> Toast.error(view, message));
   }
@@ -249,7 +292,7 @@ public final class SalesByEmployeePage implements Page {
     BaoCao ketQua = phanTich.hienTai();
     BaoCao truoc = phanTich.kyTruoc();
     baoCao = ketQua;
-    tableModel.setRowCount(0);
+    trang.datDanhSach(List.of());
     dongHienThi.clear();
     renderInsights(phanTich.nhanXet());
     if (ketQua.dong().isEmpty()) {
@@ -262,19 +305,10 @@ public final class SalesByEmployeePage implements Page {
     dongHienThi.addAll(ketQua.dong().stream()
         .sorted(Comparator.comparing(DongThongKeNhanVien::sauDieuChinh).reversed()).toList());
     BigDecimal tong = ketQua.tongSauDieuChinh();
-    for (DongThongKeNhanVien d : dongHienThi) {
-      tableModel.addRow(new Object[] {
-          d.maNV(), d.dangHoatDong() ? d.hoTen() : d.hoTen() + " (đã khóa)", d.soHoaDon(),
-          d.doanhSo(), d.dieuChinh(), d.sauDieuChinh(),
-          ThongKeNhanVienController.trungBinhHoaDon(d.sauDieuChinh(), d.soHoaDon()),
-          ThongKeNhanVienController.dinhDangPhanTram(ThongKeNhanVienController.phanTram(d.dieuChinh(), d.doanhSo())),
-          ThongKeNhanVienController.dinhDangPhanTram(ThongKeNhanVienController.phanTram(d.sauDieuChinh(), tong)),
-          ""
-      });
-    }
+    trang.datDanhSach(dongHienThi);
     chart.setData(dongHienThi.stream().limit(SO_COT_BIEU_DO)
-        .map(d -> new BarChartPanel.BarPoint(PersonNames.shortName(d.hoTen()),
-            d.sauDieuChinh().doubleValue() / 1_000_000d))
+        .map(d -> BarChartPanel.BarPoint.fromVnd(PersonNames.shortName(d.hoTen()),
+            d.hoTen(), d.sauDieuChinh()))
         .toList());
 
     kpiSauDieuChinh.setValue(TienUtil.dinhDang(tong));
@@ -335,11 +369,29 @@ public final class SalesByEmployeePage implements Page {
 
   // ---------------------------------------------------------------- đối chiếu (10.a)
 
+  /** Vẽ một trang của bảng thống kê (đã sắp theo doanh số thực giảm dần). */
+  private void veTrang(List<DongThongKeNhanVien> dong) {
+    tableModel.setRowCount(0);
+    BigDecimal tong = baoCao == null ? BigDecimal.ZERO : baoCao.tongSauDieuChinh();
+    boolean coTongDuong = tong.signum() > 0;
+    for (DongThongKeNhanVien d : dong) {
+      tableModel.addRow(new Object[] {
+          d.maNV(), d.dangHoatDong() ? d.hoTen() : d.hoTen() + " (đã khóa)", d.soHoaDon(),
+          d.doanhSo(), d.dieuChinh(), d.sauDieuChinh(),
+          ThongKeNhanVienController.trungBinhHoaDon(d.sauDieuChinh(), d.soHoaDon()),
+          ThongKeNhanVienController.dinhDangPhanTram(ThongKeNhanVienController.phanTram(d.dieuChinh(), d.doanhSo())),
+          coTongDuong ? ThongKeNhanVienController.dinhDangPhanTram(ThongKeNhanVienController.phanTram(d.sauDieuChinh(), tong)) : "—",
+          ""
+      });
+    }
+  }
+
   private void openDoiChieu(int modelRow) {
-    if (baoCao == null || modelRow < 0 || modelRow >= baoCao.dong().size()) {
+    // Lấy đúng dòng đang hiển thị: bảng đã sắp lại nên không trùng thứ tự của báo cáo gốc.
+    DongThongKeNhanVien dong = trang.dong(modelRow);
+    if (baoCao == null || dong == null) {
       return;
     }
-    DongThongKeNhanVien dong = baoCao.dong().get(modelRow);
     DateRange ky = baoCao.ky();
     run(() -> controller.doiChieu(ky, dong.maNV()),
         doiChieu -> new DoiChieuDialog(ConfirmDialog.frameOf(view), dong, ky, doiChieu).setVisible(true),
@@ -410,10 +462,8 @@ public final class SalesByEmployeePage implements Page {
     if (hienThi == null) {
       return;
     }
-    JFileChooser chooser = new JFileChooser();
-    chooser.setDialogTitle("Xuất báo cáo doanh số theo nhân viên");
-    chooser.setFileFilter(new FileNameExtensionFilter("Excel Workbook (*.xlsx)", "xlsx"));
-    chooser.setSelectedFile(new File("doanh-so-theo-nhan-vien.xlsx"));
+    JFileChooser chooser = ExcelFileChoosers.taoHopThoaiXuat(
+        "Xuất báo cáo doanh số theo nhân viên", "doanh-so-theo-nhan-vien.xlsx");
     if (chooser.showSaveDialog(view) != JFileChooser.APPROVE_OPTION) {
       return;
     }
@@ -469,16 +519,16 @@ public final class SalesByEmployeePage implements Page {
   // ---------------------------------------------------------------- Page
 
   @Override
-  public void onShow() {
-    if (!daTaiNhanVien) {
-      loadNhanVien();
-    }
-    kyFilter.apply();
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bindFocus(inputMap, actionMap, nhanVienField.getInputComponent());
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshSalesByEmployee", kyFilter::apply);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.EXPORT, "exportSalesByEmployee", exportBtn);
   }
 
   @Override
-  public boolean scrollable() {
-    return false;
+  public void onShow() {
+    loadNhanVien();
+    kyFilter.apply();
   }
 
   @Override

@@ -3,6 +3,9 @@ package com.dtaq.retail.ui.page.defective;
 import com.dtaq.retail.controller.SanPhamLoiController;
 import com.dtaq.retail.entity.SanPhamLoi;
 import com.dtaq.retail.entity.TrangThaiXuLyLoi;
+import com.dtaq.retail.ui.component.Pagination;
+import com.dtaq.retail.ui.component.PagedLoader;
+import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.ConfirmDialog;
 import com.dtaq.retail.ui.component.DataTable;
@@ -16,19 +19,16 @@ import com.dtaq.retail.ui.component.Toast;
 import com.dtaq.retail.ui.component.table.RowAction;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.awt.Frame;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
 import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
 import javax.swing.table.DefaultTableModel;
 import net.miginfocom.swing.MigLayout;
@@ -42,7 +42,7 @@ public class DefectiveProductsPage implements Page {
   private final JPanel view;
 
   private final FormField searchField = FormField.search("Tìm kiếm", "Nhập mã lỗi, số serial hoặc tên máy");
-  private final DtaqButton searchButton = DtaqButton.secondary("Tìm kiếm");
+  private final DtaqButton searchButton = DtaqButton.secondary("Tìm kiếm", "search");
   private final DtaqButton refreshButton = DtaqButton.secondary("Làm mới", "refresh-cw");
   private final DtaqButton addDefectButton = DtaqButton.primary("Ghi nhận máy lỗi", "plus");
   private final StatusPill countPill = StatusPill.neutral("0 máy lỗi");
@@ -59,6 +59,10 @@ public class DefectiveProductsPage implements Page {
   private TrangThaiXuLyLoi currentStatusFilter = null;
   private String currentSearchKeyword = "";
   /** Bảng chỉ nạp dữ liệu sau lần tìm kiếm đầu tiên của người dùng. */
+  private static final int KICH_THUOC_TRANG = 20;
+  private final Pagination pagination = new Pagination();
+  private final PagedLoader<SanPhamLoi> trang =
+      new PagedLoader<>(pagination, KICH_THUOC_TRANG, "hồ sơ lỗi", this::veBang);
   private boolean daTimKiem;
 
   /**
@@ -76,7 +80,7 @@ public class DefectiveProductsPage implements Page {
 
     PageHeader header = new PageHeader(
         "Quản lý sản phẩm lỗi",
-        "Tiếp nhận máy lỗi, chuyển trạng thái bảo hành và đồng bộ tình trạng kho.");
+        null);
 
     addDefectButton.setShortcutKey("F4");
     addDefectButton.addActionListener(e -> openAddDialog());
@@ -100,11 +104,21 @@ public class DefectiveProductsPage implements Page {
     Card tableCard = Card.standard();
     tableCard.add(buildFilterRow(), "growx, wrap");
     tableCard.setBody(tableState);
+    tableCard.add(pagination, "growx");
     view.add(tableCard, "grow, push");
+    trang.chayNen(
+        () -> {
+          tableState.showLoading();
+          refreshButton.setEnabled(false);
+        },
+        loi -> {
+          refreshButton.setEnabled(true);
+          tableState.showError("Không thể tải danh sách sản phẩm lỗi. Vui lòng thử lại.");
+        });
   }
 
   private JPanel buildFilterRow() {
-    JPanel filterRow = new JPanel(new MigLayout("fillx, insets 0", "[][]16[grow]12[]push[]", "[bottom]"));
+    JPanel filterRow = new JPanel(new MigLayout("fillx, insets 0", "[]16[grow]12[]16[]", "[bottom]"));
     filterRow.setOpaque(false);
 
     statusFilter.setOnSelectionChange(index -> {
@@ -115,17 +129,19 @@ public class DefectiveProductsPage implements Page {
         case 4 -> TrangThaiXuLyLoi.THANH_LY;
         default -> null;
       };
-      loadDefects();
+      timKiem();
     });
-    filterRow.add(statusFilter);
+    // Căn nút với ô nhập: FormField chừa 20px (khoảng cách + dòng thông báo) dưới ô nhập.
+    filterRow.add(statusFilter, "gapbottom " + (DtaqSpacing.FIELD_MESSAGE_H + (DtaqSpacing.CONTROL_H - DtaqSpacing.BUTTON_H_SM) / 2));
 
     searchField.setShortcut("F2");
     searchField.getTextField().addActionListener(e -> applySearchFilter());
+    Shortcuts.bindClearOnEscape(searchField.getTextField(), this::applySearchFilter);
     filterRow.add(searchField, "growx");
 
     searchButton.addActionListener(e -> applySearchFilter());
-    filterRow.add(searchButton);
-    filterRow.add(countPill, "align right, aligny center");
+    filterRow.add(searchButton, "gapbottom " + DtaqSpacing.FIELD_MESSAGE_H);
+    filterRow.add(countPill, "gapbottom " + (DtaqSpacing.FIELD_MESSAGE_H + (DtaqSpacing.CONTROL_H - DtaqSpacing.PILL_H) / 2));
     return filterRow;
   }
 
@@ -156,99 +172,53 @@ public class DefectiveProductsPage implements Page {
 
   @Override
   public void onShow() {
-    // Không tự tải: bảng chỉ nạp khi người dùng tìm kiếm.
+    // Lần đầu mở trang nạp sẵn trang đầu; các lần sau giữ nguyên dữ liệu đã nạp trong phiên.
+    if (!daTimKiem) {
+      timKiem();
+    }
   }
 
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0), "themSanPhamLoi");
-    actionMap.put("themSanPhamLoi", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        openAddDialog();
-      }
-    });
-
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0), "lamMoiSanPhamLoi");
-    actionMap.put("lamMoiSanPhamLoi", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        loadDefects();
-      }
-    });
-
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "timKiemSanPhamLoi");
-    actionMap.put("timKiemSanPhamLoi", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        searchField.getTextField().requestFocusInWindow();
-      }
-    });
+    Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "themSanPhamLoi", addDefectButton);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.REFRESH, "lamMoiSanPhamLoi", refreshButton);
   }
 
-  /**
-   * Tải danh sách hồ sơ lỗi theo trạng thái lọc qua tiến trình nền.
-   */
+  /** Dữ liệu vừa thay đổi hoặc người dùng bấm làm mới: nạp lại trang đang xem. */
   public void loadDefects() {
     if (!daTimKiem) {
       return;
     }
-    tableState.showLoading();
-    refreshButton.setEnabled(false);
+    if (trang.daCoNguon()) {
+      trang.lamMoi();
+    } else {
+      timKiem();
+    }
+  }
 
-    new SwingWorker<List<SanPhamLoi>, Void>() {
-      @Override
-      protected List<SanPhamLoi> doInBackground() {
-        return controller.layDanhSach(currentStatusFilter);
-      }
-
-      @Override
-      protected void done() {
-        refreshButton.setEnabled(true);
-        try {
-          List<SanPhamLoi> list = get();
-          cachedList.clear();
-          if (list != null) {
-            cachedList.addAll(list);
-          }
-          renderFilteredList();
-        } catch (Exception e) {
-          tableState.showError("Không thể tải danh sách sản phẩm lỗi: " + e.getMessage());
-        }
-      }
-    }.execute();
+  /** Tìm theo bộ lọc trạng thái và từ khóa hiện tại (rỗng thì duyệt toàn bộ), nạp trang đầu. */
+  private void timKiem() {
+    daTimKiem = true;
+    currentSearchKeyword = searchField.getText().trim().toLowerCase();
+    TrangThaiXuLyLoi trangThai = currentStatusFilter;
+    String tuKhoa = currentSearchKeyword;
+    trang.datNguon((boQua, gioiHan) -> controller.timTrang(trangThai, tuKhoa, boQua, gioiHan));
   }
 
   private void applySearchFilter() {
     this.currentSearchKeyword = searchField.getText().trim().toLowerCase();
-    if (currentSearchKeyword.isEmpty()) {
-      return;
-    }
-    daTimKiem = true;
-    loadDefects();
+    timKiem();
   }
 
-  private void renderFilteredList() {
+  /** Vẽ một trang hồ sơ lỗi; {@link #cachedList} giữ đúng các dòng đang hiển thị. */
+  private void veBang(List<SanPhamLoi> dong) {
+    refreshButton.setEnabled(true);
+    cachedList.clear();
+    cachedList.addAll(dong);
     tableModel.setRowCount(0);
-
-    List<SanPhamLoi> filtered = cachedList.stream()
-        .filter(spl -> {
-          if (currentSearchKeyword.isEmpty()) {
-            return true;
-          }
-          String ma = spl.maLoi().toLowerCase();
-          String serial = spl.sanPham().soSerial().toLowerCase();
-          String dongSp = (spl.sanPham().dongSanPham() != null)
-              ? spl.sanPham().dongSanPham().tenDongSP().toLowerCase()
-              : "";
-          return ma.contains(currentSearchKeyword)
-              || serial.contains(currentSearchKeyword)
-              || dongSp.contains(currentSearchKeyword);
-        })
-        .toList();
-
-    if (filtered.isEmpty()) {
-      countPill.setText("0 máy lỗi");
+    countPill.setText(trang.tongSo() + " máy lỗi");
+    if (dong.isEmpty()) {
       if (currentSearchKeyword.isEmpty()) {
         tableState.showEmpty();
       } else {
@@ -256,9 +226,7 @@ public class DefectiveProductsPage implements Page {
       }
       return;
     }
-
-    countPill.setText(filtered.size() + " máy lỗi");
-    for (SanPhamLoi spl : filtered) {
+    for (SanPhamLoi spl : dong) {
       String tenDongSp = (spl.sanPham().dongSanPham() != null)
           ? spl.sanPham().dongSanPham().tenDongSP()
           : "—";
@@ -267,7 +235,7 @@ public class DefectiveProductsPage implements Page {
           spl.maLoi(),
           spl.sanPham().soSerial(),
           tenDongSp,
-          spl.ngayGhiNhan() != null ? spl.ngayGhiNhan().toString() : "—",
+          spl.ngayGhiNhan() != null ? DateFormats.formatDate(spl.ngayGhiNhan()) : "—",
           dinhDangTrangThai(spl.tinhTrangXuLy()),
           spl.moTaLoi(),
           ""
@@ -322,7 +290,7 @@ public class DefectiveProductsPage implements Page {
               dialog.setErrorMessage(result.thongBao());
             }
           } catch (Exception e) {
-            dialog.setErrorMessage("Lỗi xử lý: " + e.getMessage());
+            dialog.setErrorMessage("Không thể ghi nhận máy lỗi. Vui lòng thử lại.");
           }
         }
       }.execute();
@@ -366,10 +334,11 @@ public class DefectiveProductsPage implements Page {
               Toast.show(view, result.thongBao(), Toast.Kind.SUCCESS);
               loadDefects();
             } else {
-              Toast.show(view, result.thongBao(), Toast.Kind.ERROR);
+              // Hộp thoại modal còn mở: neo thông báo vào hộp thoại để người dùng thấy.
+              Toast.show(dialog, result.thongBao(), Toast.Kind.ERROR);
             }
           } catch (Exception e) {
-            Toast.show(view, "Lỗi khi cập nhật trạng thái: " + e.getMessage(), Toast.Kind.ERROR);
+            Toast.show(dialog, "Không thể cập nhật trạng thái. Vui lòng thử lại.", Toast.Kind.ERROR);
           }
         }
       }.execute();

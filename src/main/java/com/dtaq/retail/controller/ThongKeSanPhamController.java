@@ -47,7 +47,7 @@ public final class ThongKeSanPhamController {
       return KetQua.thanhCong(baoCao, "Tạo báo cáo doanh số theo sản phẩm thành công");
     } catch (DataAccessException e) {
       log.error("Lỗi khi thống kê doanh số theo sản phẩm", e);
-      return KetQua.loi("Không thể tải báo cáo doanh số theo sản phẩm: " + e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể tải báo cáo doanh số theo sản phẩm"));
     }
   }
 
@@ -65,7 +65,7 @@ public final class ThongKeSanPhamController {
       return KetQua.thanhCong(thongKeSanPhamDao.doiChieu(tuNgay, denNgay, maDongSP), null);
     } catch (DataAccessException e) {
       log.error("Lỗi khi tải giao dịch đối chiếu của {}", maDongSP, e);
-      return KetQua.loi("Không thể tải giao dịch đối chiếu: " + e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể tải giao dịch đối chiếu"));
     }
   }
 
@@ -107,17 +107,44 @@ public final class ThongKeSanPhamController {
       return KetQua.thanhCong(null, "Xuất báo cáo Excel thành công");
     } catch (RuntimeException e) {
       log.error("Lỗi khi xuất thống kê doanh số theo sản phẩm ra Excel", e);
-      return KetQua.loi("Không thể xuất tệp Excel: " + e.getMessage());
+      return KetQua.loi("Không thể xuất tệp Excel. Kiểm tra tệp có đang mở hoặc quyền ghi thư mục.");
     }
   }
 
   private static void yeuCauQuanLy() {
     boolean laQuanLy = CurrentSession.get()
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong())
         .map(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
         .orElse(false);
     if (!laQuanLy) {
       throw new SecurityException(LOI_QUYEN);
     }
+  }
+
+  /** Tóm tắt các nhóm trên toàn bộ kết quả đã tải, kể cả dòng không bán trong kỳ. */
+  public static List<String> nhanXet(List<ThongKeSanPhamDao.DongThongKe> chiTiet) {
+    if (chiTiet.isEmpty()) {
+      return List.of("Chưa có dòng sản phẩm trong phạm vi báo cáo.");
+    }
+    long coTra = 0;
+    long chiTra = 0;
+    long conTonChuaBan = 0;
+    boolean coPhatSinh = false;
+    for (var dong : chiTiet) {
+      coPhatSinh |= dong.soLuongBan() > 0 || dong.soLuongTra() > 0;
+      if (dong.soLuongTra() > 0) {
+        coTra++;
+        if (dong.soLuongBan() == 0) chiTra++;
+      }
+      if (dong.soLuongTon() > 0 && dong.soLuongBan() == 0) conTonChuaBan++;
+    }
+    List<String> nhanXet = new ArrayList<>();
+    if (!coPhatSinh) nhanXet.add("Không phát sinh bán hoặc trả trong kỳ.");
+    nhanXet.add(coTra + " dòng có hàng trả hoàn tất trong kỳ, trong đó " + chiTra
+        + " dòng chỉ phát sinh hàng trả.");
+    if (coTra > 0) nhanXet.add("Hàng trả trong kỳ có thể thuộc hóa đơn của kỳ trước.");
+    nhanXet.add(conTonChuaBan + " dòng hiện còn tồn kho nhưng chưa bán trong kỳ đã chọn.");
+    return List.copyOf(nhanXet);
   }
 
   public record BaoCao(

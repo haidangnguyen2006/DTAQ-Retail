@@ -7,6 +7,7 @@ import com.dtaq.retail.exception.DataAccessException;
 import com.dtaq.retail.session.CurrentSession;
 import com.dtaq.retail.util.MaGenerator;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
@@ -63,6 +64,22 @@ public final class KhachHangController {
     if (kichThuoc <= 0) {
       throw new IllegalArgumentException("Kích thước trang phải lớn hơn 0");
     }
+    if (tuKhoa == null || tuKhoa.isBlank()) {
+      // Duyệt không từ khóa: chỉ đọc đúng một trang tại CSDL.
+      long boQua = (long) (Math.max(1, trang) - 1) * kichThuoc;
+      if (boQua <= Integer.MAX_VALUE) {
+        com.dtaq.retail.dao.Trang<KhachHang> motTrang =
+            khachHangDao.findTrang((int) boQua, kichThuoc);
+        if (!motTrang.dong().isEmpty() || trang <= 1) {
+          return new TrangKhachHang(motTrang.dong(), motTrang.tongSo(), Math.max(1, trang));
+        }
+      }
+      // Trang yêu cầu vượt trang cuối: đọc tổng số rồi trả về trang cuối như trước.
+      int tongSo = khachHangDao.findTrang(0, 1).tongSo();
+      int soTrang = Math.max(1, (tongSo + kichThuoc - 1) / kichThuoc);
+      return new TrangKhachHang(
+          khachHangDao.findTrang((soTrang - 1) * kichThuoc, kichThuoc).dong(), tongSo, soTrang);
+    }
     List<KhachHang> khop = khachHangDao.findAll().stream()
         .filter(kh -> KiemTraHoSo.khop(tuKhoa, kh.soDienThoai(), kh.hoTen(), kh.maKH()))
         .toList();
@@ -86,6 +103,12 @@ public final class KhachHangController {
   public Optional<KhachHang> timTheoSdt(String soDienThoai) {
     yeuCauNhanVienBanHang();
     return khachHangDao.findBySdt(chuanHoaSdt(soDienThoai));
+  }
+
+  /** Đọc lại thông tin hồ sơ khi thanh toán một hóa đơn tạm. */
+  public Optional<KhachHang> timTheoMa(String maKH) {
+    yeuCauNhanVienBanHang();
+    return khachHangDao.findById(maKH);
   }
 
   /**
@@ -112,7 +135,7 @@ public final class KhachHangController {
         return KetQuaLuuKhach.trung(trung.get());
       }
       try (Connection ketNoi = dataSource.getConnection()) {
-        return KetQuaLuuKhach.thanhCong(ghiKhachMoi(ketNoi, hoTen, sdt, diaChi));
+        return ghiKhachMoi(ketNoi, hoTen, sdt, diaChi);
       }
     } catch (SQLException | DataAccessException e) {
       log.warn("Không thể lưu khách hàng mới (exception={})", e.getClass().getName());
@@ -133,6 +156,10 @@ public final class KhachHangController {
   public KetQuaLuuKhach capNhatKhach(
       String maKH, String hoTen, String soDienThoai, String diaChi) {
     yeuCauNhanVienBanHang();
+    if (maKH == null || maKH.isBlank()) {
+      return KetQuaLuuKhach.loi(null, "Mã khách hàng không hợp lệ");
+    }
+    String maChuan = maKH.trim();
     Optional<KetQuaLuuKhach> loi = kiemTraDuLieu(hoTen, soDienThoai, diaChi);
     if (loi.isPresent()) {
       return loi.get();
@@ -141,15 +168,21 @@ public final class KhachHangController {
 
     try {
       Optional<KhachHang> cungSdt = khachHangDao.findBySdt(sdt);
-      if (cungSdt.isPresent() && !cungSdt.get().maKH().equals(maKH)) {
+      if (cungSdt.isPresent() && !cungSdt.get().maKH().equals(maChuan)) {
         return KetQuaLuuKhach.loi(
             TRUONG_SDT, "Số điện thoại đã thuộc hồ sơ " + cungSdt.get().maKH());
       }
       KhachHang khachHang =
-          new KhachHang(maKH, KiemTraHoSo.chuanHoaHoTen(hoTen), sdt, chuanHoaDiaChi(diaChi));
+          new KhachHang(maChuan, KiemTraHoSo.chuanHoaHoTen(hoTen), sdt, chuanHoaDiaChi(diaChi));
       khachHangDao.update(khachHang);
       return KetQuaLuuKhach.thanhCong(khachHang);
     } catch (DataAccessException e) {
+      if (laLoiTrungKhoaDuyNhat(e)) {
+        Optional<KhachHang> trung = timTrungAnToan(sdt);
+        String thongBao = trung.map(kh -> "Số điện thoại đã thuộc hồ sơ " + kh.maKH())
+            .orElse("Số điện thoại đã tồn tại ở một hồ sơ khách hàng khác");
+        return KetQuaLuuKhach.loi(TRUONG_SDT, thongBao);
+      }
       log.warn("Không thể cập nhật khách hàng (exception={})", e.getClass().getName());
       return KetQuaLuuKhach.loi(null, LOI_LUU);
     }
@@ -166,22 +199,83 @@ public final class KhachHangController {
     return KiemTraHoSo.kiemTraSdt(soDienThoai);
   }
 
-  private KhachHang ghiKhachMoi(Connection ketNoi, String hoTen, String sdt, String diaChi)
+  /** Bảng không có UNIQUE trên số điện thoại nên dùng khóa tư vấn theo số, nhả khi kết nối đóng. */
+  private static void khoaSdt(Connection ketNoi, String sdt) throws SQLException {
+    try (PreparedStatement khoa =
+        ketNoi.prepareStatement("SELECT pg_advisory_xact_lock(hashtext(?))")) {
+      khoa.setString(1, "KhachHang:" + sdt);
+      khoa.executeQuery().close();
+    }
+  }
+
+  private KetQuaLuuKhach ghiKhachMoi(Connection ketNoi, String hoTen, String sdt, String diaChi)
       throws SQLException {
     ketNoi.setAutoCommit(false);
     try {
+      // Khóa theo số rồi kiểm lại trên chính kết nối giao dịch để tránh hai quầy cùng thêm
+      // một khách và tránh mượn kết nối thứ hai từ bể HikariCP.
+      khoaSdt(ketNoi, sdt);
+      Optional<KhachHang> trung = khachHangDao.findBySdt(ketNoi, sdt);
+      if (trung.isPresent()) {
+        quayLuiAnToan(ketNoi, null);
+        return KetQuaLuuKhach.trung(trung.get());
+      }
       String maKH = MaGenerator.next(ketNoi, "KhachHang", "maKH", TIEN_TO_MA);
       KhachHang khachHang =
           new KhachHang(maKH, KiemTraHoSo.chuanHoaHoTen(hoTen), sdt, chuanHoaDiaChi(diaChi));
       khachHangDao.insert(ketNoi, khachHang);
       ketNoi.commit();
-      return khachHang;
+      return KetQuaLuuKhach.thanhCong(khachHang);
+    } catch (DataAccessException e) {
+      quayLuiAnToan(ketNoi, e);
+      if (laLoiTrungKhoaDuyNhat(e)) {
+        try {
+          Optional<KhachHang> trung = khachHangDao.findBySdt(ketNoi, sdt);
+          if (trung.isPresent()) {
+            return KetQuaLuuKhach.trung(trung.get());
+          }
+        } catch (DataAccessException loiTraLai) {
+          e.addSuppressed(loiTraLai);
+        }
+      }
+      throw e;
     } catch (SQLException | RuntimeException e) {
-      ketNoi.rollback();
+      quayLuiAnToan(ketNoi, e);
       throw e;
     } finally {
-      ketNoi.setAutoCommit(true);
+      try {
+        ketNoi.setAutoCommit(true);
+      } catch (SQLException ignored) {
+        // Kết nối sắp được trả về bể; không ghi đè ngoại lệ gốc.
+      }
     }
+  }
+
+  private static void quayLuiAnToan(Connection ketNoi, Throwable loiGoc) {
+    try {
+      ketNoi.rollback();
+    } catch (SQLException loiQuayLui) {
+      if (loiGoc != null) {
+        loiGoc.addSuppressed(loiQuayLui);
+      }
+    }
+  }
+
+  private Optional<KhachHang> timTrungAnToan(String sdt) {
+    try {
+      return khachHangDao.findBySdt(sdt);
+    } catch (DataAccessException ignored) {
+      return Optional.empty();
+    }
+  }
+
+  private static boolean laLoiTrungKhoaDuyNhat(Throwable e) {
+    for (Throwable hienTai = e; hienTai != null; hienTai = hienTai.getCause()) {
+      if (hienTai instanceof SQLException sqlEx && "23505".equals(sqlEx.getSQLState())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static Optional<KetQuaLuuKhach> kiemTraDuLieu(
@@ -210,7 +304,8 @@ public final class KhachHangController {
 
   private static void yeuCauNhanVienBanHang() {
     boolean duocPhep = CurrentSession.get()
-        .filter(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_BAN_HANG)
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong()
+            && nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_BAN_HANG)
         .isPresent();
     if (!duocPhep) {
       throw new SecurityException(LOI_QUYEN);

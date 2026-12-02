@@ -20,7 +20,7 @@ public record DateRange(LocalDate tuNgay, LocalDate denNgay) {
 
   private static final DateTimeFormatter DINH_DANG =
       new DateTimeFormatterBuilder()
-          .appendPattern("dd/MM/uuuu")
+          .appendPattern("d/M/uuuu")
           .toFormatter()
           .withResolverStyle(ResolverStyle.STRICT);
 

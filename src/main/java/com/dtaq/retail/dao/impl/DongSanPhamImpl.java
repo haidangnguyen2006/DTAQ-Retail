@@ -41,6 +41,20 @@ public final class DongSanPhamImpl implements DongSanPhamDao {
 
   private static final String SELECT_ALL = SELECT_CO_JOIN + " ORDER BY dsp.\"maDongSP\"";
 
+  private static final String SELECT_DANG_BAN =
+      SELECT_CO_JOIN
+          + " WHERE dsp.\"trangThaiKinhDoanh\" = TRUE AND dsp.\"soLuongTon\" > 0"
+          + " AND (dsp.\"maDongSP\" ILIKE ? OR dsp.\"tenDongSP\" ILIKE ?)"
+          + " ORDER BY dsp.\"maDongSP\" LIMIT ?";
+
+  private static final String SELECT_TRANG =
+      SELECT_CO_JOIN.replaceFirst("SELECT", "SELECT COUNT(*) OVER() AS tong_so,")
+          + " WHERE dsp.\"maDongSP\" ILIKE ? OR dsp.\"tenDongSP\" ILIKE ? OR dm.\"tenDanhMuc\" ILIKE ?"
+          + " ORDER BY dsp.\"maDongSP\" LIMIT ? OFFSET ?";
+
+  private static final String SELECT_BY_MA_IN =
+      SELECT_CO_JOIN + " WHERE dsp.\"maDongSP\" = ANY (?) ORDER BY dsp.\"maDongSP\"";
+
   private static final String SELECT_BY_DANH_MUC =
       SELECT_CO_JOIN + " WHERE dsp.\"maDanhMuc\" = ? ORDER BY dsp.\"tenDongSP\"";
 
@@ -54,6 +68,11 @@ public final class DongSanPhamImpl implements DongSanPhamDao {
   private static final String UPDATE_DONG_SAN_PHAM =
       "UPDATE \"DongSanPham\" SET \"tenDongSP\" = ?, \"maDanhMuc\" = ?, \"donViTinh\" = ?, \"thue\" = ?,"
           + " \"donGiaBanTruocThue\" = ?, \"trangThaiKinhDoanh\" = ?, \"ngayCapNhapCuoi\" = CURRENT_DATE"
+          + " WHERE \"maDongSP\" = ?";
+
+  private static final String UPDATE_THONG_TIN_CO_BAN =
+      "UPDATE \"DongSanPham\" SET \"tenDongSP\" = ?, \"maDanhMuc\" = ?, \"donViTinh\" = ?,"
+          + " \"trangThaiKinhDoanh\" = ?, \"ngayCapNhapCuoi\" = CURRENT_DATE"
           + " WHERE \"maDongSP\" = ?";
 
   private static final String UPDATE_SO_LUONG_TON =
@@ -180,6 +199,25 @@ public final class DongSanPhamImpl implements DongSanPhamDao {
   }
 
   @Override
+  public void updateThongTinCoBan(DongSanPham dongSanPham) {
+    Objects.requireNonNull(dongSanPham, "dongSanPham");
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(UPDATE_THONG_TIN_CO_BAN)) {
+      statement.setString(1, dongSanPham.tenDongSP());
+      statement.setString(2, dongSanPham.danhMucSanPham().maDanhMuc());
+      statement.setString(3, dongSanPham.donViTinh());
+      statement.setBoolean(4, dongSanPham.trangThaiKinhDoanh());
+      statement.setString(5, dongSanPham.maDongSP());
+      int affected = statement.executeUpdate();
+      if (affected != 1) {
+        throw new DataAccessException("Không thể cập nhật dòng sản phẩm " + dongSanPham.maDongSP());
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể cập nhật dòng sản phẩm " + dongSanPham.maDongSP(), e);
+    }
+  }
+
+  @Override
   public void updateSoLuongTon(String maDongSP, int soLuongTon) {
     Objects.requireNonNull(maDongSP, "maDongSP");
     try (Connection connection = dataSource.getConnection();
@@ -229,6 +267,70 @@ public final class DongSanPhamImpl implements DongSanPhamDao {
       }
     } catch (SQLException e) {
       throw new DataAccessException("Không thể cập nhật giá và thuế của dòng sản phẩm " + maDongSP, e);
+    }
+  }
+
+  @Override
+  public List<DongSanPham> timDangBan(String tuKhoa, int gioiHan) {
+    String mau = MauLike.chua(tuKhoa);
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(SELECT_DANG_BAN)) {
+      statement.setString(1, mau);
+      statement.setString(2, mau);
+      statement.setInt(3, gioiHan);
+      try (ResultSet resultSet = statement.executeQuery()) {
+        List<DongSanPham> ketQua = new ArrayList<>();
+        while (resultSet.next()) {
+          ketQua.add(mapDongSanPham(resultSet));
+        }
+        return ketQua;
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể tìm dòng sản phẩm đang bán", e);
+    }
+  }
+
+  @Override
+  public com.dtaq.retail.dao.Trang<DongSanPham> timTrang(String tuKhoa, int boQua, int gioiHan) {
+    String mau = MauLike.chua(tuKhoa);
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(SELECT_TRANG)) {
+      statement.setString(1, mau);
+      statement.setString(2, mau);
+      statement.setString(3, mau);
+      statement.setInt(4, gioiHan);
+      statement.setInt(5, boQua);
+      try (ResultSet resultSet = statement.executeQuery()) {
+        List<DongSanPham> ketQua = new ArrayList<>();
+        int tongSo = 0;
+        while (resultSet.next()) {
+          tongSo = resultSet.getInt("tong_so");
+          ketQua.add(mapDongSanPham(resultSet));
+        }
+        return new com.dtaq.retail.dao.Trang<>(ketQua, tongSo);
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể tìm kiếm dòng sản phẩm", e);
+    }
+  }
+
+  @Override
+  public List<DongSanPham> findByMaIn(java.util.Collection<String> maDongSP) {
+    if (maDongSP == null || maDongSP.isEmpty()) {
+      return List.of();
+    }
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(SELECT_BY_MA_IN)) {
+      statement.setArray(1, connection.createArrayOf("varchar", maDongSP.toArray()));
+      try (ResultSet resultSet = statement.executeQuery()) {
+        List<DongSanPham> ketQua = new ArrayList<>();
+        while (resultSet.next()) {
+          ketQua.add(mapDongSanPham(resultSet));
+        }
+        return ketQua;
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể tra cứu dòng sản phẩm theo danh sách mã", e);
     }
   }
 

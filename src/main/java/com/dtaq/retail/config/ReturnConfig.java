@@ -91,7 +91,7 @@ public final class ReturnConfig {
     try (Reader reader = new InputStreamReader(Files.newInputStream(path), StandardCharsets.UTF_8)) {
       properties.load(reader);
       log.info("Đã nạp cấu hình đổi/trả từ {}", path.toAbsolutePath());
-    } catch (IOException e) {
+    } catch (IOException | IllegalArgumentException e) {
       log.warn("Không nạp được cấu hình đổi/trả từ {}: {}",
           path.toAbsolutePath(), e.getMessage());
     }

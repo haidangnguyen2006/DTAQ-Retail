@@ -85,7 +85,8 @@ class KhachHangGiaoDichDaoImplTest {
 
     List<ChiTietPhieuView> chiTiet = dao.chiTietPhieu(LoaiPhieu.DOI, PHIEU_DOI);
     assertEquals(1, chiTiet.size());
-    assertNull(chiTiet.get(0).tinhTrangHangTra());
+    // V8/V9: ChiTietPhieuDoi lưu tình trạng máy khách trả lại (NOT NULL), phải hiển thị đúng.
+    assertTrue(chiTiet.get(0).tinhTrangHangTra() != null);
     assertTrue(chiTiet.get(0).serialThayThe() != null && !chiTiet.get(0).serialThayThe().equals(chiTiet.get(0).soSerial()));
   }
 

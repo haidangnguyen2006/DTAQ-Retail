@@ -85,6 +85,10 @@ public class BackupScheduler implements AutoCloseable {
       return thread;
     });
     synchronized (this) {
+      if (closed.get()) {
+        moi.shutdownNow();
+        return;
+      }
       executor = moi;
     }
 
@@ -208,6 +212,7 @@ public class BackupScheduler implements AutoCloseable {
   private void chayBu() {
     Optional<Instant> lanCuoi = service.danhSach().stream()
         .filter(BackupRecord::thanhCong)
+        .filter(banGhi -> banGhi.loai() != BackupRecord.LoaiSaoLuu.SAFETY)
         .map(BackupRecord::createdAt)
         .max(Comparator.naturalOrder());
     if (canChayBu(lanCuoi, Instant.now(), BackupConfig.chuKyGio())) {

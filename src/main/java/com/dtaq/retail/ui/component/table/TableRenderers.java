@@ -1,6 +1,7 @@
 package com.dtaq.retail.ui.component.table;
 
 import com.dtaq.retail.ui.component.DtaqButton;
+import com.dtaq.retail.ui.component.StatusPill;
 import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqStyles;
@@ -28,10 +29,10 @@ public final class TableRenderers {
   /** Khóa client property của {@link JTable} lưu chỉ số dòng đang được rê chuột (Integer). */
   public static final String HOVER_ROW_KEY = "dtaq.hoverRow";
 
-  /** Khóa client property của {@link JTable} lưu lề ngang của ô (Integer, mặc định 16). */
+  /** Khóa client property của {@link JTable} lưu lề ngang của ô (Integer, mặc định 12). */
   public static final String CELL_PAD_KEY = "dtaq.cellPad";
 
-  private static final int CELL_PAD = 16;
+  private static final int CELL_PAD = 12;
 
   /** Lề ngang của ô theo cấu hình của bảng. */
   public static int cellPad(JTable table) {
@@ -42,7 +43,7 @@ public final class TableRenderers {
   }
 
   /** Màu nền của một dòng theo trạng thái chọn / rê chuột. */
-  static Color rowBackground(JTable table, int row, boolean selected) {
+  public static Color rowBackground(JTable table, int row, boolean selected) {
     if (selected) {
       return DtaqColors.PRIMARY_SOFT;
     }
@@ -71,7 +72,14 @@ public final class TableRenderers {
       return this;
     }
 
+    /** Ngày giờ hiển thị theo định dạng chung dd/MM/yyyy; model vẫn giữ kiểu gốc để sắp xếp đúng. */
     protected Object format(Object value) {
+      if (value instanceof java.time.LocalDate date) {
+        return com.dtaq.retail.ui.format.DateFormats.formatDate(date);
+      }
+      if (value instanceof java.time.LocalDateTime dateTime) {
+        return com.dtaq.retail.ui.format.DateFormats.formatDateTime(dateTime);
+      }
       return value;
     }
   }
@@ -88,10 +96,58 @@ public final class TableRenderers {
     }
   }
 
+  /**
+   * Renderer hiển thị ô trạng thái bằng {@link StatusPill}. Chuỗi trong model giữ nguyên (sắp xếp,
+   * so sánh không đổi); {@code mapper} chỉ quyết định phần chữ và loại pill khi vẽ.
+   */
+  public static class PillRenderer implements TableCellRenderer {
+
+    /** Phần chữ hiển thị và loại pill tương ứng với một giá trị ô. */
+    public record Pill(String text, StatusPill.Type type) {
+    }
+
+    private final java.util.function.Function<String, Pill> mapper;
+    private final JPanel panel = new JPanel(new MigLayout("insets 0, fill", "[left]", "[center]"));
+    private final StatusPill pill = StatusPill.neutral("");
+
+    public PillRenderer(java.util.function.Function<String, Pill> mapper) {
+      this.mapper = java.util.Objects.requireNonNull(mapper, "mapper");
+      panel.setOpaque(true);
+      panel.add(pill);
+    }
+
+    @Override
+    public Component getTableCellRendererComponent(
+        JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+      String raw = value == null ? "" : value.toString();
+      Pill p = mapper.apply(raw);
+      boolean coPill = p != null && !p.text().isBlank();
+      pill.setVisible(coPill);
+      if (coPill) {
+        pill.setText(p.text());
+        pill.setType(p.type());
+      }
+      panel.setToolTipText(coPill ? p.text() : null);
+      panel.setBackground(rowBackground(table, row, isSelected));
+      int pad = cellPad(table);
+      panel.setBorder(BorderFactory.createEmptyBorder(0, pad, 0, pad));
+      return panel;
+    }
+  }
+
   /** Renderer cho số thường (số lượng, số ngày): căn phải. */
   public static class NumberRenderer extends TextRenderer {
     public NumberRenderer() {
       setHorizontalAlignment(SwingConstants.RIGHT);
+    }
+
+    @Override
+    public Component getTableCellRendererComponent(
+        JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+      super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+      // Chữ số đều cột để các số cùng hàng đơn vị thẳng nhau.
+      setFont(DtaqFonts.NUMERIC_13);
+      return this;
     }
   }
 
@@ -111,11 +167,11 @@ public final class TableRenderers {
 
     @Override
     protected Object format(Object value) {
-      if (value instanceof Number n) {
-        return MoneyFormat.format(n.longValue());
-      }
       if (value instanceof BigDecimal bd) {
         return MoneyFormat.format(bd);
+      }
+      if (value instanceof Number n) {
+        return MoneyFormat.format(n.longValue());
       }
       return value != null ? value.toString() : "";
     }
@@ -171,7 +227,8 @@ public final class TableRenderers {
     }
 
     private JPanel buildPanel(boolean live, int rowIndex) {
-      JPanel panel = new JPanel(new MigLayout("insets 0 12 0 12, gapx 6, fill", "[]", "[center]"));
+      // "filly" (không "fill"): nút xếp sát nhau bên trái thay vì bị dàn đều theo bề rộng cột.
+      JPanel panel = new JPanel(new MigLayout("insets 0 12 0 12, gapx 6, filly", "[]", "[center]"));
       panel.setOpaque(true);
       int modelRow = rowIndex;
       for (RowAction action : actionProvider.apply(modelRow)) {
@@ -194,11 +251,12 @@ public final class TableRenderers {
                   + "; hoverBackground: " + DtaqStyles.hex(DtaqColors.DANGER_SOFT)
                   + "; borderWidth: 1";
               case SECONDARY -> "background: " + DtaqStyles.hex(DtaqColors.SURFACE)
-                  + "; foreground: " + DtaqStyles.hex(DtaqColors.TEXT_MUTED)
+                  + "; foreground: " + DtaqStyles.hex(DtaqColors.TEXT)
                   + "; borderColor: " + DtaqStyles.hex(DtaqColors.BORDER)
-                  + "; hoverBackground: " + DtaqStyles.hex(DtaqColors.DISABLED_BG)
+                  + "; hoverBackground: " + DtaqStyles.hex(DtaqColors.BG_APP)
+                  + "; hoverBorderColor: " + DtaqStyles.hex(DtaqColors.BORDER_STRONG)
                   + "; borderWidth: 1";
-            } + DtaqStyles.SMALL_BUTTON_EXTRA + "; arc: 12");
+            } + DtaqStyles.SMALL_BUTTON_EXTRA);
         if (live) {
           button.addActionListener(e -> fire(action));
         }

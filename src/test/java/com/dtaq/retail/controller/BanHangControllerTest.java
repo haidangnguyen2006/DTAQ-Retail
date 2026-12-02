@@ -50,6 +50,27 @@ class BanHangControllerTest {
   private static final String DSP_2 = "DSP-2026-000002";
   private static final String DSP_3 = "DSP-2026-000003";
 
+
+  @Test
+  @DisplayName("thanhToan: tổng đang hiển thị khác tổng tính lại thì không ghi hóa đơn")
+  void thanhToanTongHienThiLechBiTuChoi() {
+    FakeSanPhamDao sanPhamDao = new FakeSanPhamDao();
+    DongSanPham mayGiat = dong(DSP_1, "Máy giặt", 1000000, "10", true);
+    sanPhamDao.them(may("SP-2026-000001", mayGiat, TrangThaiSanPham.SAN_SANG_BAN));
+    FakeHoaDonDao hoaDonDao = new FakeHoaDonDao();
+    BanHangController controller = controllerDayDu(sanPhamDao, new FakeKhuyenMaiDao(),
+        hoaDonDao, new FakeChiTietHoaDonDao());
+    controller.themDong(DSP_1, 1);
+
+    BanHangController.KetQuaThanhToan lech =
+        controller.thanhToan(nhanVien(), khachHang(), 5000000, 990000);
+
+    assertFalse(lech.thanhCong());
+    assertTrue(lech.thongBao().contains("1.100.000"), lech.thongBao());
+    assertEquals(0, hoaDonDao.soLanGoi());
+    assertTrue(controller.thanhToan(nhanVien(), khachHang(), 5000000, 1100000).thanhCong());
+  }
+
   @Test
   @DisplayName("timDongSanPham: tìm theo mã và tên, không phân biệt hoa thường, chỉ trả dòng còn kinh doanh")
   void timDongSanPhamTheoMaVaTen() {
@@ -386,6 +407,48 @@ class BanHangControllerTest {
   }
 
   @Test
+  void loiDocKhuyenMaiKhiThemDongKhongLamThayDoiGioHang() {
+    FakeSanPhamDao may = new FakeSanPhamDao();
+    may.them(may("SP-2026-000001", dong(DSP_1, "Máy giặt", 1000000, "10", true),
+        TrangThaiSanPham.SAN_SANG_BAN));
+    may.them(may("SP-2026-000002", dong(DSP_2, "Tủ lạnh", 2000000, "5", true),
+        TrangThaiSanPham.SAN_SANG_BAN));
+    FakeKhuyenMaiDao khuyenMai = new FakeKhuyenMaiDao();
+    BanHangController controller =
+        controllerDayDu(may, khuyenMai, new FakeHoaDonDao(), new FakeChiTietHoaDonDao());
+    controller.themDong(DSP_1, 1);
+    khuyenMai.dongLoi = DSP_2;
+
+    assertThrows(DataAccessException.class, () -> controller.themDong(DSP_2, 1));
+
+    khuyenMai.dongLoi = null;
+    assertEquals(List.of(DSP_1),
+        controller.hoaDonHienTai().dongHang().stream().map(BanHangController.DongGio::maDongSP).toList());
+  }
+
+  @Test
+  void moBanTamLoiNhanTepGiuGioVaBanTam() {
+    FakeSanPhamDao may = new FakeSanPhamDao();
+    may.them(may("SP-2026-000001", dong(DSP_1, "Máy giặt", 1000000, "10", true),
+        TrangThaiSanPham.SAN_SANG_BAN));
+    may.them(may("SP-2026-000002", dong(DSP_2, "Tủ lạnh", 2000000, "5", true),
+        TrangThaiSanPham.SAN_SANG_BAN));
+    FakeHoaDonTamDao dao = new FakeHoaDonTamDao();
+    BanHangController controller = new BanHangController(may, dao);
+    controller.themDong(DSP_1, 1);
+    var banTam = controller.luuBanTam("NV-2026-000002", "Nguyễn Văn A", null);
+    controller.xoaGio();
+    controller.themDong(DSP_2, 1);
+    dao.loiKhiXoa = true;
+
+    assertThrows(DataAccessException.class, () -> controller.khoiPhucBanTam(banTam.maTam()));
+
+    assertEquals(DSP_2, controller.hoaDonHienTai().dongHang().getFirst().maDongSP());
+    assertNull(controller.maTamHienTai());
+    assertEquals(banTam, dao.findById(banTam.maTam()).orElseThrow());
+  }
+
+  @Test
   @DisplayName("hoaDonHienTai: áp khuyến mãi đang hiệu lực cho từng dòng sản phẩm")
   void khuyenMaiApChoDong() {
     FakeSanPhamDao sanPhamDao = new FakeSanPhamDao();
@@ -493,17 +556,51 @@ class BanHangControllerTest {
     assertEquals(2, conLai.dongHang().getFirst().soLuong());
   }
 
+  @Test
+  @DisplayName("thanhToan: hóa đơn đã ghi thì lỗi xóa tệp tạm vẫn báo thành công, không thể ghi trùng")
+  void loiXoaBanTamSauKhiGhiKhongGayHoaDonTrung() {
+    FakeSanPhamDao sanPhamDao = new FakeSanPhamDao();
+    DongSanPham mayGiat = dong(DSP_1, "Máy giặt", 1000000, "10", true);
+    sanPhamDao.them(may("SP-2026-000001", mayGiat, TrangThaiSanPham.SAN_SANG_BAN));
+    FakeHoaDonDao hoaDonDao = new FakeHoaDonDao();
+    FakeHoaDonTamDao hoaDonTamDao = new FakeHoaDonTamDao();
+    BanHangController controller = controllerDayDu(sanPhamDao, new FakeKhuyenMaiDao(),
+        hoaDonDao, new FakeChiTietHoaDonDao(), hoaDonTamDao);
+    controller.themDong(DSP_1, 1);
+    controller.luuBanTam("NVBANHANG-2026-001", "Nguyễn Văn A", khachHang());
+    hoaDonTamDao.loiKhiXoa = true;
+
+    BanHangController.KetQuaThanhToan ketQua =
+        controller.thanhToan(nhanVien(), khachHang(), 5000000);
+
+    assertTrue(ketQua.thanhCong(), "hóa đơn đã cam kết phải được báo thành công");
+    assertTrue(controller.hoaDonHienTai().dongHang().isEmpty(), "giỏ hàng phải được xóa");
+    assertNull(controller.maTamHienTai());
+    assertFalse(controller.thanhToan(nhanVien(), khachHang(), 5000000).thanhCong());
+    assertEquals(1, hoaDonDao.soLanGoi(), "không được ghi hóa đơn lần hai");
+  }
+
   private static BanHangController controllerDayDu(
       FakeSanPhamDao sanPhamDao,
       FakeKhuyenMaiDao khuyenMaiDao,
       FakeHoaDonDao hoaDonDao,
       FakeChiTietHoaDonDao chiTietHoaDonDao) {
+    return controllerDayDu(
+        sanPhamDao, khuyenMaiDao, hoaDonDao, chiTietHoaDonDao, new FakeHoaDonTamDao());
+  }
+
+  private static BanHangController controllerDayDu(
+      FakeSanPhamDao sanPhamDao,
+      FakeKhuyenMaiDao khuyenMaiDao,
+      FakeHoaDonDao hoaDonDao,
+      FakeChiTietHoaDonDao chiTietHoaDonDao,
+      FakeHoaDonTamDao hoaDonTamDao) {
     return new BanHangController(
         sanPhamDao,
         khuyenMaiDao,
         hoaDonDao,
         chiTietHoaDonDao,
-        new FakeHoaDonTamDao(),
+        hoaDonTamDao,
         dataSourceGia(),
         Clock.fixed(
             LocalDateTime.of(2026, 6, 1, 9, 0).atZone(ZoneId.systemDefault()).toInstant(),
@@ -711,6 +808,7 @@ class BanHangControllerTest {
   private static final class FakeKhuyenMaiDao implements KhuyenMaiDao {
 
     private final Map<String, KhuyenMai> theoDong = new LinkedHashMap<>();
+    private String dongLoi;
 
     void them(KhuyenMai khuyenMai) {
       theoDong.put(khuyenMai.dongSanPham().maDongSP(), khuyenMai);
@@ -718,6 +816,9 @@ class BanHangControllerTest {
 
     @Override
     public Optional<KhuyenMai> findHieuLuc(String maDongSP, LocalDate ngay) {
+      if (dongLoi != null && dongLoi.equals(maDongSP)) {
+        throw new DataAccessException("Không đọc được khuyến mãi");
+      }
       KhuyenMai khuyenMai = maDongSP == null ? null : theoDong.get(maDongSP);
       if (khuyenMai == null || !khuyenMai.dangApDung()) {
         return Optional.empty();
@@ -747,7 +848,18 @@ class BanHangControllerTest {
     }
 
     @Override
+    public List<DongApDung> findDongTheoDieuKien(
+        String maDongSP, List<String> maDanhMuc, LocalDate ngayNhapMuonNhat) {
+      throw new UnsupportedOperationException("Không dùng trong kiểm thử");
+    }
+
+    @Override
     public void insert(KhuyenMai khuyenMai) {
+      throw new UnsupportedOperationException("Không dùng trong kiểm thử");
+    }
+
+    @Override
+    public void insert(Connection ketNoi, KhuyenMai khuyenMai) {
       throw new UnsupportedOperationException("Không dùng trong kiểm thử");
     }
 
@@ -839,6 +951,7 @@ class BanHangControllerTest {
 
     private final Map<String, HoaDonTam> kho = new LinkedHashMap<>();
     private int soThuTu;
+    boolean loiKhiXoa;
 
     @Override
     public HoaDonTam luu(HoaDonTam banTam) {
@@ -873,6 +986,9 @@ class BanHangControllerTest {
 
     @Override
     public void xoa(String maTam) {
+      if (loiKhiXoa) {
+        throw new DataAccessException("Không thể xóa hóa đơn tạm " + maTam);
+      }
       kho.remove(maTam);
     }
 

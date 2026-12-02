@@ -4,17 +4,27 @@ import com.dtaq.retail.dao.DanhMucSanPhamDao;
 import com.dtaq.retail.dao.DongSanPhamDao;
 import com.dtaq.retail.entity.DanhMucSanPham;
 import com.dtaq.retail.entity.DongSanPham;
+import com.dtaq.retail.entity.LoaiQuyen;
 import com.dtaq.retail.exception.DataAccessException;
+import com.dtaq.retail.session.CurrentSession;
+import com.dtaq.retail.util.ExcelImporter;
+import com.dtaq.retail.util.ExcelTemplate;
 import com.dtaq.retail.util.MaGenerator;
+import java.io.File;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.text.Normalizer;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +53,11 @@ public final class DongSanPhamController {
     return dongSanPhamDao.findAll();
   }
 
+  /** Một trang dòng sản phẩm khớp từ khóa (mã, tên dòng hoặc tên danh mục). */
+  public com.dtaq.retail.dao.Trang<DongSanPham> timTrang(String tuKhoa, int boQua, int gioiHan) {
+    return dongSanPhamDao.timTrang(tuKhoa, boQua, gioiHan);
+  }
+
   public Optional<DongSanPham> timTheoMa(String maDongSP) {
     if (maDongSP == null || maDongSP.isBlank()) {
       return Optional.empty();
@@ -57,6 +72,7 @@ public final class DongSanPhamController {
       BigDecimal donGiaBanTruocThue,
       BigDecimal thue,
       boolean trangThaiKinhDoanh) {
+    CurrentSession.yeuCauDangHoatDong();
     String ten = normalizeText(tenDongSP);
     String dv = normalizeDonViTinh(donViTinh);
     if (ten.isEmpty()) {
@@ -75,44 +91,49 @@ public final class DongSanPhamController {
     if (donGiaBanTruocThue == null || donGiaBanTruocThue.compareTo(BigDecimal.ZERO) < 0) {
       return KetQua.loi("Giá bán trước thuế không hợp lệ");
     }
+    if (coPhanLe(donGiaBanTruocThue)) {
+      return KetQua.loi(LOI_GIA_LE);
+    }
     if (thue == null || thue.compareTo(BigDecimal.ZERO) < 0 || thue.compareTo(BigDecimal.valueOf(100)) > 0) {
       return KetQua.loi("Thuế suất không hợp lệ, phải nằm trong khoảng 0% đến 100%");
     }
 
     try {
-      String maDong = sinhMaDongMoi();
-      DongSanPham dongSanPham = new DongSanPham(
-          maDong,
-          ten,
-          danhMuc.get(),
-          dv,
-          0,
-          thue,
-          donGiaBanTruocThue,
-          trangThaiKinhDoanh,
-          LocalDate.now(),
-          LocalDate.now());
-
+      DongSanPham dongSanPham;
       if (dataSource != null) {
         try (Connection connection = dataSource.getConnection()) {
           connection.setAutoCommit(false);
           try {
+            // Sinh mã trong cùng giao dịch với INSERT để khóa của MaGenerator có hiệu lực.
+            dongSanPham = taoDongMoi(
+                MaGenerator.next(connection, "DongSanPham", "maDongSP", "DSP"),
+                ten, danhMuc.get(), dv, thue, donGiaBanTruocThue, trangThaiKinhDoanh);
             dongSanPhamDao.insert(connection, dongSanPham);
             connection.commit();
           } catch (Exception ex) {
-            connection.rollback();
+            try {
+              connection.rollback();
+            } catch (SQLException rollbackEx) {
+              ex.addSuppressed(rollbackEx);
+            }
             throw ex;
           } finally {
-            connection.setAutoCommit(true);
+            try {
+              connection.setAutoCommit(true);
+            } catch (SQLException ignored) {
+              // Kết nối đóng ngay sau đây.
+            }
           }
         }
       } else {
+        dongSanPham = taoDongMoi(
+            sinhMaDongMoi(), ten, danhMuc.get(), dv, thue, donGiaBanTruocThue, trangThaiKinhDoanh);
         dongSanPhamDao.insert(null, dongSanPham);
       }
       return KetQua.thanhCong(dongSanPham, "Thêm dòng sản phẩm thành công");
     } catch (Exception e) {
       log.warn("Không thể thêm dòng sản phẩm mới: {}", e.getMessage(), e);
-      return KetQua.loi(e.getMessage() == null ? "Không thể thêm dòng sản phẩm" : e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể thêm dòng sản phẩm"));
     }
   }
 
@@ -143,6 +164,7 @@ public final class DongSanPhamController {
       BigDecimal donGiaBanTruocThue,
       BigDecimal thue,
       boolean trangThaiKinhDoanh) {
+    CurrentSession.yeuCauDangHoatDong();
     if (maDongSP == null || maDongSP.isBlank()) {
       return KetQua.loi("Mã dòng sản phẩm không được để trống");
     }
@@ -162,6 +184,9 @@ public final class DongSanPhamController {
     if (donGiaBanTruocThue == null || donGiaBanTruocThue.compareTo(BigDecimal.ZERO) < 0) {
       return KetQua.loi("Giá bán trước thuế không hợp lệ");
     }
+    if (coPhanLe(donGiaBanTruocThue)) {
+      return KetQua.loi(LOI_GIA_LE);
+    }
     if (thue == null || thue.compareTo(BigDecimal.ZERO) < 0 || thue.compareTo(BigDecimal.valueOf(100)) > 0) {
       return KetQua.loi("Thuế suất không hợp lệ, phải nằm trong khoảng 0% đến 100%");
     }
@@ -170,6 +195,13 @@ public final class DongSanPhamController {
       return KetQua.loi("Danh mục sản phẩm không tồn tại");
     }
 
+    // C-08: chỉ Quản lý được đổi giá bán và thuế suất; vai trò khác chỉ sửa các trường còn lại.
+    boolean doiGiaThue = dongCu.donGiaBanTruocThue() == null || dongCu.thue() == null
+        || dongCu.donGiaBanTruocThue().compareTo(donGiaBanTruocThue) != 0
+        || dongCu.thue().compareTo(thue) != 0;
+    if (doiGiaThue && !laQuanLy()) {
+      return KetQua.loi("Giá bán và thuế suất chỉ Quản lý được thay đổi");
+    }
     DongSanPham capNhat = new DongSanPham(
         maDongSP.trim(),
         ten,
@@ -182,11 +214,15 @@ public final class DongSanPhamController {
         dongCu.ngayNhapKho(),
         LocalDate.now());
     try {
-      dongSanPhamDao.update(capNhat);
+      if (laQuanLy()) {
+        dongSanPhamDao.update(capNhat);
+      } else {
+        dongSanPhamDao.updateThongTinCoBan(capNhat);
+      }
       return KetQua.thanhCong(capNhat, "Cập nhật dòng sản phẩm thành công");
     } catch (Exception e) {
       log.warn("Không thể cập nhật dòng sản phẩm {}: {}", maDongSP, e.getMessage(), e);
-      return KetQua.loi(e.getMessage() == null ? "Không thể cập nhật dòng sản phẩm" : e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể cập nhật dòng sản phẩm"));
     }
   }
 
@@ -215,6 +251,7 @@ public final class DongSanPhamController {
   }
 
   private KetQua<DongSanPham> datTrangThaiKinhDoanh(String maDongSP, boolean trangThai) {
+    CurrentSession.yeuCauDangHoatDong();
     if (maDongSP == null || maDongSP.isBlank()) {
       return KetQua.loi("Mã dòng sản phẩm không được để trống");
     }
@@ -251,15 +288,163 @@ public final class DongSanPhamController {
         trangThai ? "Kinh doanh lại dòng sản phẩm thành công" : "Ngừng kinh doanh dòng sản phẩm thành công");
   }
 
-  private String sinhMaDongMoi() {
-    if (dataSource != null) {
-      try (Connection connection = dataSource.getConnection()) {
-        return MaGenerator.next(connection, "DongSanPham", "maDongSP", "DSP");
-      } catch (SQLException e) {
-        throw new IllegalStateException("Không thể sinh mã dòng sản phẩm", e);
-      }
+  public static ExcelImporter.ImportSpec specNhapDongSanPham() {
+    return new ExcelImporter.ImportSpec(
+        ExcelTemplate.TEN_SHEET_DU_LIEU,
+        List.of(
+            new ExcelImporter.CotNhap("Tên dòng sản phẩm", ExcelImporter.KieuDuLieu.CHUOI, true, List.of()),
+            new ExcelImporter.CotNhap("Mã danh mục", ExcelImporter.KieuDuLieu.CHUOI, true, List.of()),
+            new ExcelImporter.CotNhap("Đơn vị tính", ExcelImporter.KieuDuLieu.ENUM, true, List.of("Chiếc", "Cái")),
+            new ExcelImporter.CotNhap("Giá bán trước thuế", ExcelImporter.KieuDuLieu.SO_THAP_PHAN, true, List.of()),
+            new ExcelImporter.CotNhap("Thuế suất (%)", ExcelImporter.KieuDuLieu.SO_THAP_PHAN, true, List.of()),
+            new ExcelImporter.CotNhap("Đang kinh doanh", ExcelImporter.KieuDuLieu.LOGIC, false, List.of())),
+        5000);
+  }
+
+  public KetQua<NhapKetQua> nhapDanhSach(File tep) {
+    CurrentSession.yeuCauDangHoatDong();
+    if (!laQuanLy()) {
+      return KetQua.loi("Chỉ Quản lý được nhập giá bán và thuế suất từ Excel");
+    }
+    if (tep == null || !tep.isFile()) {
+      return KetQua.loi("Tệp nhập không tồn tại");
+    }
+    ExcelImporter.ImportResult ketQuaDoc = ExcelImporter.doc(tep, specNhapDongSanPham());
+    if (!ketQuaDoc.hopLe()) {
+      String thongBao = ketQuaDoc.loi().stream()
+          .limit(3)
+          .map(loi -> viTriLoiExcel(loi.soDongExcel(), loi.cot()) + loi.thongBao())
+          .reduce((a, b) -> a + "; " + b)
+          .orElse("Tệp Excel không hợp lệ");
+      return KetQua.loi(thongBao);
     }
 
+    if (dataSource == null) {
+      return KetQua.loi("Không có kết nối cơ sở dữ liệu");
+    }
+    if (ketQuaDoc.dong().isEmpty()) {
+      return KetQua.loi("Tệp Excel không có dòng dữ liệu");
+    }
+
+    Map<String, DanhMucSanPham> danhMucTheoMa = new HashMap<>();
+    try {
+      for (DanhMucSanPham dm : danhMucSanPhamDao.findAll()) {
+        danhMucTheoMa.put(dm.maDanhMuc(), dm);
+      }
+    } catch (Exception e) {
+      log.warn("Không thể tải danh mục sản phẩm trước khi nhập Excel: {}", e.getMessage(), e);
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể tải danh mục sản phẩm"));
+    }
+
+    Set<String> tenDaXem = new HashSet<>();
+    try (Connection ketNoi = dataSource.getConnection()) {
+      boolean oldAutoCommit = ketNoi.getAutoCommit();
+      ketNoi.setAutoCommit(false);
+      try {
+        for (ExcelImporter.ImportRow dong : ketQuaDoc.dong()) {
+          String ten = String.valueOf(dong.giaTri().get("Tên dòng sản phẩm")).trim();
+          String tenChuanHoa = normalizeText(ten).toLowerCase(Locale.ROOT);
+          if (!tenDaXem.add(tenChuanHoa)) {
+            throw new DataAccessException(viTriLoiExcel(dong.soDongExcel(), "Tên dòng sản phẩm")
+                + "Tên dòng sản phẩm trùng trong tệp: " + ten);
+          }
+          String maDanhMuc = String.valueOf(dong.giaTri().get("Mã danh mục")).trim();
+          String donViTinh = String.valueOf(dong.giaTri().get("Đơn vị tính")).trim();
+          BigDecimal giaBan = (BigDecimal) dong.giaTri().get("Giá bán trước thuế");
+          BigDecimal thue = (BigDecimal) dong.giaTri().get("Thuế suất (%)");
+          Object giaTriKinhDoanh = dong.giaTri().get("Đang kinh doanh");
+          boolean kinhDoanh = giaTriKinhDoanh == null || Boolean.TRUE.equals(giaTriKinhDoanh);
+
+          DanhMucSanPham danhMuc = danhMucTheoMa.get(maDanhMuc);
+          if (danhMuc == null) {
+            throw new DataAccessException(viTriLoiExcel(dong.soDongExcel(), "Mã danh mục")
+                + "Mã danh mục không tồn tại: " + maDanhMuc);
+          }
+          String dv = normalizeDonViTinh(donViTinh);
+          if (dv == null) {
+            throw new DataAccessException(viTriLoiExcel(dong.soDongExcel(), "Đơn vị tính")
+                + "Đơn vị tính không hợp lệ. Chỉ chấp nhận Chiếc hoặc Cái");
+          }
+          if (giaBan == null || giaBan.signum() <= 0) {
+            throw new DataAccessException(viTriLoiExcel(dong.soDongExcel(), "Giá bán trước thuế")
+                + "Giá bán trước thuế phải lớn hơn 0");
+          }
+          if (coPhanLe(giaBan)) {
+            throw new DataAccessException(viTriLoiExcel(dong.soDongExcel(), "Giá bán trước thuế") + LOI_GIA_LE);
+          }
+          if (thue == null || thue.compareTo(BigDecimal.ZERO) < 0 || thue.compareTo(BigDecimal.valueOf(100)) > 0) {
+            throw new DataAccessException(viTriLoiExcel(dong.soDongExcel(), "Thuế suất (%)")
+                + "Thuế suất không hợp lệ, phải nằm trong khoảng 0% đến 100%");
+          }
+
+          if (thue.stripTrailingZeros().scale() > 2) {
+            throw new DataAccessException(viTriLoiExcel(dong.soDongExcel(), "Thuế suất (%)")
+                + "Thuế suất chỉ được có tối đa 2 chữ số thập phân");
+          }
+
+          String maDong = MaGenerator.next(ketNoi, "DongSanPham", "maDongSP", "DSP");
+          DongSanPham dongSanPham = new DongSanPham(
+              maDong,
+              ten,
+              danhMuc,
+              dv,
+              0,
+              thue,
+              giaBan,
+              kinhDoanh,
+              LocalDate.now(),
+              LocalDate.now());
+          dongSanPhamDao.insert(ketNoi, dongSanPham);
+        }
+        ketNoi.commit();
+        return KetQua.thanhCong(new NhapKetQua(ketQuaDoc.dong().size()),
+            "Nhập " + ketQuaDoc.dong().size() + " dòng sản phẩm thành công");
+      } catch (Exception e) {
+        try {
+          ketNoi.rollback();
+        } catch (SQLException rollbackEx) {
+          e.addSuppressed(rollbackEx);
+        }
+        throw e;
+      } finally {
+        try {
+          ketNoi.setAutoCommit(oldAutoCommit);
+        } catch (SQLException ignored) {
+          // Kết nối đóng ngay sau đây.
+        }
+      }
+    } catch (Exception e) {
+      log.warn("Không thể nhập danh sách dòng sản phẩm từ Excel: {}", e.getMessage(), e);
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể nhập danh sách dòng sản phẩm"));
+    }
+  }
+
+  private static String viTriLoiExcel(int soDongExcel, String cot) {
+    return soDongExcel == 0 ? "" : "Dòng " + (soDongExcel + 1) + " (Cột " + cot + "): ";
+  }
+
+  private static final String LOI_GIA_LE = "Giá bán trước thuế phải là số nguyên (VND)";
+
+  /** C-11: tiền VND không có phần thập phân; giá lẻ làm hỏng màn bán hàng và ô nhập tiền. */
+  static boolean coPhanLe(BigDecimal soTien) {
+    return soTien.stripTrailingZeros().scale() > 0;
+  }
+
+  private static boolean laQuanLy() {
+    return CurrentSession.get()
+        .map(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
+        .orElse(false);
+  }
+
+  private static DongSanPham taoDongMoi(
+      String maDong, String ten, DanhMucSanPham danhMuc, String donViTinh, BigDecimal thue,
+      BigDecimal donGia, boolean trangThaiKinhDoanh) {
+    return new DongSanPham(
+        maDong, ten, danhMuc, donViTinh, 0, thue, donGia, trangThaiKinhDoanh,
+        LocalDate.now(), LocalDate.now());
+  }
+
+  private String sinhMaDongMoi() {
     int year = LocalDate.now().getYear();
     long next = 1L;
     while (true) {
@@ -270,6 +455,8 @@ public final class DongSanPhamController {
       next++;
     }
   }
+
+  public record NhapKetQua(int soDong) {}
 
   public static String normalizeDonViTinh(String value) {
     if (value == null) {

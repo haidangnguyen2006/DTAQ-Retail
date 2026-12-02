@@ -50,6 +50,16 @@ public interface DongSanPhamDao {
   }
 
   /**
+   * Cập nhật thông tin cơ bản của dòng sản phẩm mà không ghi đè giá bán và thuế suất (C-08).
+   *
+   * <p>Dùng khi Nhân viên bán hàng sửa tên/danh mục/đơn vị tính/trạng thái kinh doanh để không làm
+   * mất thay đổi giá/thuế đồng thời của Quản lý.
+   */
+  default void updateThongTinCoBan(DongSanPham dongSanPham) {
+    update(dongSanPham);
+  }
+
+  /**
    * Cập nhật số lượng tồn hiện tại của dòng sản phẩm.
    *
    * @param maDongSP mã dòng sản phẩm
@@ -95,6 +105,48 @@ public interface DongSanPhamDao {
   /**
    * Lấy toàn bộ dòng sản phẩm kèm danh mục liên quan.
    */
+  /**
+   * Tìm dòng đang kinh doanh và còn máy bán được theo một phần mã hoặc tên, sắp theo mã dòng.
+   *
+   * <p>Dùng cho màn bán hàng: tồn kho lấy từ {@code soLuongTon} (trigger V6 giữ đúng), không đọc
+   * bảng máy.
+   *
+   * @param tuKhoa một phần mã hoặc tên dòng, không phân biệt hoa thường
+   * @param gioiHan số dòng tối đa trả về
+   * @return các dòng khớp; rỗng nếu không có
+   */
+  default List<DongSanPham> timDangBan(String tuKhoa, int gioiHan) {
+    String khoa = tuKhoa == null ? "" : tuKhoa.trim().toLowerCase();
+    return findAll().stream()
+        .filter(dsp -> dsp.trangThaiKinhDoanh() && dsp.soLuongTon() > 0)
+        .filter(dsp -> dsp.maDongSP().toLowerCase().contains(khoa)
+            || dsp.tenDongSP().toLowerCase().contains(khoa))
+        .sorted(java.util.Comparator.comparing(DongSanPham::maDongSP))
+        .limit(gioiHan)
+        .toList();
+  }
+
+  /**
+   * Đọc nhiều dòng sản phẩm theo mã trong một lần.
+   *
+   * @param maDongSP các mã cần đọc
+   * @return các dòng tìm thấy; mã không tồn tại bị bỏ qua
+   */
+  default List<DongSanPham> findByMaIn(java.util.Collection<String> maDongSP) {
+    return maDongSP.stream().map(this::findById).flatMap(Optional::stream).toList();
+  }
+
+  /**
+   * Một trang dòng sản phẩm khớp từ khóa (mã, tên dòng hoặc tên danh mục), sắp theo mã dòng.
+   *
+   * @param tuKhoa từ khóa; rỗng thì lấy tất cả
+   * @param boQua số dòng bỏ qua
+   * @param gioiHan số dòng của trang
+   */
+  default Trang<DongSanPham> timTrang(String tuKhoa, int boQua, int gioiHan) {
+    return Trang.cat(search(tuKhoa), boQua, gioiHan);
+  }
+
   default List<DongSanPham> findAllWithDanhMuc() {
     return findAll();
   }

@@ -2,10 +2,15 @@ package com.dtaq.retail.ui.page.report;
 
 import com.dtaq.retail.controller.BaoCaoTonKhoController;
 import com.dtaq.retail.dao.BaoCaoTonKhoDao.DongTonLau;
+import com.dtaq.retail.ui.component.ExcelFileChoosers;
+import com.dtaq.retail.ui.component.Pagination;
+import com.dtaq.retail.ui.component.PagedLoader;
+import com.dtaq.retail.ui.format.NhanHienThi;
 import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.DataTable;
 import com.dtaq.retail.ui.component.DtaqButton;
 import com.dtaq.retail.ui.component.FormField;
+import com.dtaq.retail.ui.component.InputFilters;
 import com.dtaq.retail.ui.component.KpiCard;
 import com.dtaq.retail.ui.component.PageHeader;
 import com.dtaq.retail.ui.component.StatefulView;
@@ -13,6 +18,7 @@ import com.dtaq.retail.ui.component.StatusPill;
 import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
@@ -20,7 +26,10 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
@@ -29,7 +38,6 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingWorker;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 import net.miginfocom.swing.MigLayout;
 
@@ -37,25 +45,28 @@ import net.miginfocom.swing.MigLayout;
 public class LongStockReportPage implements Page {
 
   private static final String ALL_CATEGORIES = "Tất cả ngành hàng";
-  private static final String NOT_CONNECTED_TIP = "Chức năng đang được kết nối dữ liệu";
+  private static final String NOT_CONNECTED_TIP = "Tính năng tạm thời chưa khả dụng";
   private static final String EMPTY_TITLE = "Chưa có báo cáo";
   private static final String EMPTY_HINT = "Nhập ngưỡng số ngày tồn kho rồi bấm Xem báo cáo.";
 
   private final JPanel view;
   private final BaoCaoTonKhoController controller;
-  private final KpiCard kpiMachines = new KpiCard("Tổng số máy tồn lâu", "—", "Chưa có dữ liệu");
-  private final KpiCard kpiProductLines = new KpiCard("Dòng sản phẩm ảnh hưởng", "—", "Chưa có dữ liệu");
-  private final KpiCard kpiMaxDays = new KpiCard("Số ngày tồn lâu nhất", "—", "Chưa có dữ liệu");
+  private final KpiCard kpiMachines = new KpiCard("Tổng số máy tồn lâu", "—", "Chưa có dữ liệu").withIcon("package", com.dtaq.retail.ui.theme.DtaqColors.CHART_1);
+  private final KpiCard kpiProductLines = new KpiCard("Dòng sản phẩm ảnh hưởng", "—", "Chưa có dữ liệu").withIcon("layers", com.dtaq.retail.ui.theme.DtaqColors.CHART_5);
+  private final KpiCard kpiMaxDays = new KpiCard("Số ngày tồn lâu nhất", "—", "Chưa có dữ liệu").withIcon("hourglass", com.dtaq.retail.ui.theme.DtaqColors.CHART_2);
   private final FormField searchField = FormField.search("Tìm sản phẩm", "Mã hoặc tên dòng sản phẩm");
   private final JComboBox<String> categoryCombo = new JComboBox<>(new String[] {ALL_CATEGORIES});
   private final FormField categoryField = new FormField("Ngành hàng", categoryCombo);
   private final FormField thresholdField = FormField.text("Ngưỡng số ngày tồn", "Nhập số ngày", null);
   private final JCheckBox readyOnly = new JCheckBox("Chỉ tính máy sẵn sàng bán");
   private final DtaqButton applyBtn = DtaqButton.primary("Xem báo cáo");
-  private final DtaqButton exportBtn = DtaqButton.secondary("Xuất báo cáo", "download");
+  private final DtaqButton exportBtn = DtaqButton.secondary("Xuất Excel", "download");
   private final StatusPill resultCountPill = StatusPill.neutral("0 máy");
   private final DefaultTableModel tableModel = DataTable.readOnlyModel(new String[] {
       "Mã dòng SP", "Tên dòng sản phẩm", "Danh mục", "Số serial", "Ngày nhập kho", "Trạng thái", "Số ngày tồn"});
+  private final Pagination trangPagination = new Pagination();
+  private final PagedLoader<DongTonLau> trang =
+      new PagedLoader<>(trangPagination, 20, "máy", this::veTrang);
   private final DataTable dataTable = new DataTable(tableModel, 52);
   private final StatefulView tableState;
   private List<DongTonLau> reportRows = List.of();
@@ -71,12 +82,12 @@ public class LongStockReportPage implements Page {
     view = new JPanel(new MigLayout("fill, insets " + DtaqSpacing.PAGE_PADDING,
         "[0:pref,grow]", "[]" + DtaqSpacing.SECTION_GAP + "[]" + DtaqSpacing.SECTION_GAP + "[grow]"));
     view.setBackground(DtaqColors.BG_APP);
+    InputFilters.chiChoSo(thresholdField.getTextField(), 6);
     thresholdField.setText("60");
     thresholdField.setRequired(true);
     readyOnly.setOpaque(false);
 
-    PageHeader header = new PageHeader("Báo cáo tồn kho lâu ngày",
-        "Các máy còn tồn đạt ngưỡng ngày đã chọn · Tính đến " + DateFormats.formatDate(LocalDate.now()) + ".");
+    PageHeader header = new PageHeader("Báo cáo tồn kho lâu ngày", null);
     header.setTrailing(exportBtn);
     view.add(header, "growx, wrap");
 
@@ -99,13 +110,18 @@ public class LongStockReportPage implements Page {
     Card contentCard = Card.standard();
     contentCard.add(buildFilterRow(), "growx, wrap");
     contentCard.setBody(tableState);
+    contentCard.add(trangPagination, "growx, wrap");
     contentCard.add(buildTableFooter(), "growx");
     view.add(contentCard, "grow, push");
 
     thresholdField.getTextField().addActionListener(e -> loadReport());
+    applyBtn.setShortcutKey("F5");
     applyBtn.addActionListener(e -> loadReport());
+    searchField.setShortcut("F2");
     searchField.getTextField().addActionListener(e -> renderRows());
+    Shortcuts.bindClearOnEscape(searchField.getTextField(), this::renderRows);
     categoryCombo.addActionListener(e -> renderRows());
+    exportBtn.setShortcutKey("Ctrl+E");
     exportBtn.addActionListener(e -> exportReport());
     exportBtn.setEnabled(false);
     refreshControls();
@@ -113,7 +129,7 @@ public class LongStockReportPage implements Page {
   }
 
   private JPanel buildFilterRow() {
-    JPanel filterRow = new JPanel(new MigLayout("fillx, insets 0", "[grow]16[180!]16[180!]16[]16[]push[]", "[bottom]")) {
+    JPanel filterRow = new JPanel(new MigLayout("fillx, insets 0", "[grow]16[180!]16[180!]16[]16[]12[]", "[bottom]")) {
       @Override
       public java.awt.Dimension getMinimumSize() {
         return new java.awt.Dimension(0, getPreferredSize().height);
@@ -123,18 +139,26 @@ public class LongStockReportPage implements Page {
     filterRow.add(searchField, "growx");
     filterRow.add(categoryField, "growx");
     filterRow.add(thresholdField, "growx");
-    filterRow.add(readyOnly);
-    filterRow.add(applyBtn);
-    filterRow.add(resultCountPill, "align right, aligny center");
+    // Căn nút với ô nhập: FormField chừa 20px (khoảng cách + dòng thông báo) dưới ô nhập.
+    filterRow.add(readyOnly, "gapbottom " + (DtaqSpacing.FIELD_MESSAGE_H + 8));
+    filterRow.add(applyBtn, "gapbottom " + DtaqSpacing.FIELD_MESSAGE_H);
+    filterRow.add(resultCountPill, "gapbottom " + (DtaqSpacing.FIELD_MESSAGE_H + (DtaqSpacing.CONTROL_H - DtaqSpacing.PILL_H) / 2));
     com.dtaq.retail.ui.component.Responsive.onSizeChange(filterRow, size -> {
       MigLayout layout = (MigLayout) filterRow.getLayout();
       boolean narrow = size == com.dtaq.retail.ui.component.Responsive.Size.S;
       layout.setColumnConstraints(narrow ? "[0:pref,grow]16[180!]16[180!]"
-          : "[grow]16[180!]16[180!]16[]16[]push[]");
+          : "[grow]16[180!]16[180!]16[]16[]12[]");
       for (int i = 0; i < filterRow.getComponentCount(); i++) {
         layout.setComponentConstraints(filterRow.getComponent(i), "cell "
             + (narrow ? i % 3 : i) + " " + (narrow ? i / 3 : 0)
-            + (i < 3 ? ", growx" : ", align right, aligny bottom"));
+            + (i < 3 ? ", growx" : ", align right, aligny bottom")
+            // Hàng rộng: ô kiểm và nút đứng cạnh FormField nên chừa phần dòng thông báo.
+            + (!narrow && i == 3 ? ", gapbottom " + (DtaqSpacing.FIELD_MESSAGE_H + 8) : "")
+            + (!narrow && i == 4 ? ", gapbottom " + DtaqSpacing.FIELD_MESSAGE_H : "")
+            // Pill đếm kết quả: canh giữa theo chiều cao nút thay vì rơi xuống dòng thông báo.
+            + (!narrow && i == 5
+                ? ", gapbottom " + (DtaqSpacing.FIELD_MESSAGE_H + (DtaqSpacing.BUTTON_H - DtaqSpacing.PILL_H) / 2)
+                : ""));
       }
     });
     return filterRow;
@@ -221,15 +245,12 @@ public class LongStockReportPage implements Page {
 
   private void renderRows() {
     List<DongTonLau> rows = visibleRows();
-    tableModel.setRowCount(0);
-    for (DongTonLau row : rows) {
-      tableModel.addRow(new Object[] {row.maDongSP(), row.tenDongSP(), row.tenDanhMuc(), row.soSerial(),
-          DateFormats.formatDate(row.ngayNhapKhoBanDau()), row.trangThai().name(), row.soNgayTon()});
-    }
+    trang.datDanhSach(rows);
     resultCountPill.setText(rows.size() + " máy");
     kpiMachines.setValue(String.valueOf(rows.size()));
     kpiMachines.setCaption("Máy đang hiển thị");
     kpiProductLines.setValue(String.valueOf(rows.stream().map(DongTonLau::maDongSP).distinct().count()));
+    kpiProductLines.setCaption(rows.isEmpty() ? "Không có dòng ảnh hưởng" : "Dòng có máy vượt ngưỡng");
     long longest = rows.stream().mapToLong(DongTonLau::soNgayTon).max().orElse(0);
     kpiMaxDays.setValue(longest + " ngày");
     kpiMaxDays.setCaption("Trong phạm vi lọc hiện tại");
@@ -241,19 +262,27 @@ public class LongStockReportPage implements Page {
     }
   }
 
+  /** Vẽ một trang của kết quả đã lọc. */
+  private void veTrang(List<DongTonLau> rows) {
+    tableModel.setRowCount(0);
+    for (DongTonLau row : rows) {
+      tableModel.addRow(new Object[] {row.maDongSP(), row.tenDongSP(), row.tenDanhMuc(), row.soSerial(),
+          DateFormats.formatDate(row.ngayNhapKhoBanDau()), NhanHienThi.trangThaiSanPham(row.trangThai()), row.soNgayTon()});
+    }
+  }
+
   private void drillDown(int modelRow) {
-    List<DongTonLau> rows = visibleRows();
-    if (modelRow < 0 || modelRow >= rows.size()) return;
-    String line = rows.get(modelRow).maDongSP();
+    DongTonLau dong = trang.dong(modelRow);
+    if (dong == null) return;
+    String line = dong.maDongSP();
     selectedProductLine = line.equals(selectedProductLine) ? null : line;
     renderRows();
   }
 
   private void exportReport() {
     if (controller == null) return;
-    JFileChooser chooser = new JFileChooser();
-    chooser.setDialogTitle("Xuất báo cáo tồn kho lâu ngày");
-    chooser.setFileFilter(new FileNameExtensionFilter("Excel Workbook (*.xlsx)", "xlsx"));
+    JFileChooser chooser = ExcelFileChoosers.taoHopThoaiXuat(
+        "Xuất báo cáo tồn kho lâu ngày", null);
     if (chooser.showSaveDialog(view) != JFileChooser.APPROVE_OPTION) return;
     File selected = chooser.getSelectedFile();
     File target = selected.getName().toLowerCase().endsWith(".xlsx")
@@ -283,6 +312,13 @@ public class LongStockReportPage implements Page {
     String value = text == null ? "" : text.trim();
     if (!value.matches("\\d{1,6}")) return 0;
     return Integer.parseInt(value);
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.REFRESH, "loadLongStockReport", applyBtn);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.EXPORT, "exportLongStockReport", exportBtn);
   }
 
   @Override public boolean scrollable() { return false; }

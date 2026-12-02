@@ -85,11 +85,13 @@ import com.dtaq.retail.ui.shell.NavigationModel;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
 import com.dtaq.retail.ui.shell.PlaceholderPage;
+import com.dtaq.retail.ui.component.Toast;
 import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.util.Mailer;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -187,15 +189,29 @@ public final class AppNavigator {
     shell.setVisible(true);
 
     if (nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY) {
-      SwingUtilities.invokeLater(() -> {
-        try {
-          IncidentController incidentController = IncidentController.macDinh(dataSource);
-          incidentController.suCoDangCho().ifPresent(i ->
-              new IncidentDialog(shell, incidentController, i, shell::showPage).setVisible(true));
-        } catch (RuntimeException e) {
-          log.warn("Không hiển thị được sự cố dữ liệu: {}", e.getMessage());
+      IncidentController incidentController = IncidentController.macDinh(dataSource);
+      new SwingWorker<java.util.Optional<com.dtaq.retail.entity.HealthIncident>, Void>() {
+        @Override
+        protected java.util.Optional<com.dtaq.retail.entity.HealthIncident> doInBackground() {
+          return incidentController.suCoDangCho();
         }
-      });
+
+        @Override
+        protected void done() {
+          if (!shell.isDisplayable()) {
+            return;
+          }
+          try {
+            get().ifPresent(i ->
+                new IncidentDialog(shell, incidentController, i, shell::showPage).setVisible(true));
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          } catch (ExecutionException | RuntimeException e) {
+            Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+            log.warn("Không hiển thị được sự cố dữ liệu: {}", cause.getMessage());
+          }
+        }
+      }.execute();
     }
   }
 
@@ -259,7 +275,7 @@ public final class AppNavigator {
     DefectiveProductsPage defective = new DefectiveProductsPage(
         new SanPhamLoiController(new SanPhamLoiDaoImpl(dataSource), sanPhamDao, dataSource));
     PromotionsPage promotions = new PromotionsPage(
-        new KhuyenMaiController(new KhuyenMaiDaoImpl(dataSource), dongSanPhamDao, dataSource));
+        new KhuyenMaiController(new KhuyenMaiDaoImpl(dataSource), dongSanPhamDao, danhMucDao, dataSource));
     EmployeePage employees = new EmployeePage(
         new NhanVienController(new NhanVienDaoImpl(dataSource), dataSource));
     SalesByProductPage salesByProduct = new SalesByProductPage(
@@ -311,16 +327,21 @@ public final class AppNavigator {
       String maPhieu,
       boolean duyet,
       String yKien) {
-    new SwingWorker<Boolean, Void>() {
+    new SwingWorker<PheDuyetDoiTraController.KetQua, Void>() {
       @Override
-      protected Boolean doInBackground() {
-        return pheDuyet.quyetDinh(maPhieu, duyet, yKien).thanhCong();
+      protected PheDuyetDoiTraController.KetQua doInBackground() {
+        return pheDuyet.quyetDinh(maPhieu, duyet, yKien);
       }
 
       @Override
       protected void done() {
         try {
-          get();
+          PheDuyetDoiTraController.KetQua ketQua = get();
+          if (ketQua.thanhCong()) {
+            Toast.success(managerHome.view(), ketQua.thongBao());
+          } else {
+            Toast.error(managerHome.view(), ketQua.thongBao());
+          }
           taiTrangChuQuanLy(pheDuyet, trangChuDao, managerHome);
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
@@ -350,20 +371,19 @@ public final class AppNavigator {
       long mayTonLau) {}
 
   /**
-   * Tải số liệu hôm nay của trang chủ Quản lý (phiếu chờ duyệt lập hôm nay, nhật ký hoạt động, cảnh
+   * Tải số liệu hôm nay của trang chủ Quản lý (mọi phiếu đang chờ duyệt, nhật ký hoạt động, cảnh
    * báo) ở luồng nền. Không để ngoại lệ thoát khỏi luồng nền.
    */
   private static void taiTrangChuQuanLy(
       PheDuyetDoiTraController pheDuyet, TrangChuDao trangChuDao, ManagerHomePage managerHome) {
     managerHome.showLoading();
-    LocalDate homNay = LocalDate.now();
+    LocalDate homNay = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 
     new SwingWorker<TrangChuQuanLy, Void>() {
       @Override
       protected TrangChuQuanLy doInBackground() {
-        List<PhieuDuyet> choDuyet = pheDuyet.danhSachChoDuyet().stream()
-            .filter(p -> homNay.equals(p.ngayTao()))
-            .toList();
+        // Mọi phiếu đang chờ, kể cả lập từ hôm trước: khách vẫn đang chờ hoàn tiền.
+        List<PhieuDuyet> choDuyet = pheDuyet.danhSachChoDuyet();
         return new TrangChuQuanLy(
             choDuyet,
             trangChuDao.tongQuanBanHang(homNay, null),
@@ -427,7 +447,7 @@ public final class AppNavigator {
     List<ManagerHomePage.AlertRow> rows = new ArrayList<>();
     if (!d.choDuyet().isEmpty()) {
       rows.add(new ManagerHomePage.AlertRow(
-          d.choDuyet().size() + " phiếu đổi/trả lập hôm nay đang chờ duyệt",
+          d.choDuyet().size() + " phiếu đổi/trả đang chờ duyệt",
           String.join(", ", d.choDuyet().stream().map(PhieuDuyet::maPhieu).toList())));
     }
     long saoLuuLoi = d.saoLuu().stream().filter(s -> !s.thanhCong()).count();
@@ -450,7 +470,7 @@ public final class AppNavigator {
   private static void taiTrangChuBanHang(
       TrangChuDao trangChuDao, String maNV, SalesHomePage salesHome) {
     salesHome.showLoading();
-    LocalDate homNay = LocalDate.now();
+    LocalDate homNay = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 
     new SwingWorker<SalesHomePage.SalesHomeData, Void>() {
       @Override
@@ -487,11 +507,11 @@ public final class AppNavigator {
    * @param nhanVien nhân viên bán hàng đang đăng nhập; không được {@code null}
    * @param dataSource nguồn dữ liệu cho các lớp truy cập; không được {@code null}
    * @param onNavigate callback điều hướng giữa các trang; không được {@code null}
-   * @return 10 trang thật theo đúng thứ tự menu: {@link PageId#SALES_HOME}, {@link
+   * @return 11 trang thật theo đúng thứ tự menu: {@link PageId#SALES_HOME}, {@link
    *     PageId#CUSTOMERS}, {@link PageId#RETAIL_INVOICE}, {@link PageId#PRODUCT_LOOKUP}, {@link
    *     PageId#CUSTOMER_LOOKUP}, {@link PageId#RETURNS}, {@link PageId#PRODUCTS}, {@link
-   *     PageId#PRODUCT_LINES}, {@link PageId#CATEGORIES}, {@link PageId#DEFECTIVE_PRODUCTS}; mỗi
-   *     {@code PageId} xuất hiện tối đa một lần
+   *     PageId#PRODUCT_LINES}, {@link PageId#CATEGORIES}, {@link PageId#DEFECTIVE_PRODUCTS}, {@link
+   *     PageId#PROMOTIONS}; mỗi {@code PageId} xuất hiện tối đa một lần
    */
   static List<Page> salesPages(
       NhanVien nhanVien, DataSource dataSource, Consumer<PageId> onNavigate) {
@@ -511,6 +531,7 @@ public final class AppNavigator {
     CustomerListPage customers = new CustomerListPage(khachHangController);
     BanHangController banHang = new BanHangController(
         sanPhamDao,
+        dongSanPhamDao,
         new KhuyenMaiDaoImpl(dataSource),
         new HoaDonDaoImpl(dataSource),
         new ChiTietHoaDonDaoImpl(dataSource),
@@ -536,6 +557,8 @@ public final class AppNavigator {
         new DanhMucController(danhMucDao, dataSource));
     DefectiveProductsPage defective = new DefectiveProductsPage(
         new SanPhamLoiController(sanPhamLoiDao, sanPhamDao, dataSource));
+    PromotionsPage promotions = new PromotionsPage(
+        new KhuyenMaiController(new KhuyenMaiDaoImpl(dataSource), dongSanPhamDao, danhMucDao, dataSource));
     DoiTraController doiTra = new DoiTraController(
         new PhieuTraDaoImpl(dataSource),
         new PhieuDoiDaoImpl(dataSource),
@@ -544,6 +567,7 @@ public final class AppNavigator {
         new ChiTietHoaDonDaoImpl(dataSource),
         sanPhamDao,
         dongSanPhamDao,
+        new KhuyenMaiDaoImpl(dataSource),
         dataSource,
         ReturnConfig.soNgayDoiTra(),
         Clock.systemDefaultZone());
@@ -563,7 +587,8 @@ public final class AppNavigator {
         products,
         productLines,
         categories,
-        defective);
+        defective,
+        promotions);
   }
 
   private static Set<PageId> idsOf(List<Page> pages) {

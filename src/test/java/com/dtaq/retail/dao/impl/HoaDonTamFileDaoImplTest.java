@@ -199,6 +199,55 @@ class HoaDonTamFileDaoImplTest {
     assertEquals("HDT-2026-000002", thuHai.maTam());
   }
 
+  @Test
+  @DisplayName("Mã của bản tạm đã mở lại (tệp bị xóa) không bị cấp lại cho nhân viên khác")
+  void maDaMoLaiKhongBiCapLai() {
+    HoaDonTamDao.HoaDonTam cuaA = dao.luu(banTam(null, "NV-2026-000002", HAI_DONG));
+    dao.xoa(cuaA.maTam()); // A mở lại bản tạm mới nhất: tệp bị xóa nhưng A vẫn giữ mã.
+
+    HoaDonTamDao.HoaDonTam cuaB = dao.luu(banTam(null, "NV-2026-000003", HAI_DONG));
+    assertEquals("HDT-2026-000002", cuaB.maTam(), "không được tái sử dụng mã A đang giữ");
+
+    dao.luu(banTam(cuaA.maTam(), "NV-2026-000002", HAI_DONG));
+    assertEquals("NV-2026-000003", dao.findById(cuaB.maTam()).orElseThrow().maNV(),
+        "bản tạm của B phải còn nguyên");
+  }
+
+  @Test
+  @DisplayName("Lưu với mã đang thuộc nhân viên khác thì cấp mã mới, không ghi đè")
+  void khongGhiDeBanTamCuaNhanVienKhac() {
+    HoaDonTamDao.HoaDonTam cuaB = dao.luu(banTam(null, "NV-2026-000003", HAI_DONG));
+
+    HoaDonTamDao.HoaDonTam cuaA = dao.luu(banTam(cuaB.maTam(), "NV-2026-000002", HAI_DONG));
+
+    assertFalse(cuaB.maTam().equals(cuaA.maTam()));
+    assertEquals("NV-2026-000003", dao.findById(cuaB.maTam()).orElseThrow().maNV());
+  }
+
+  @Test
+  @DisplayName("Mã hóa đơn tạm chứa đường dẫn bị từ chối")
+  void maChuaDuongDanBiTuChoi() {
+    assertThrows(IllegalArgumentException.class, () -> dao.findById("../HDT-2026-000001"));
+  }
+
+  @Test
+  void motBanTamChiDuocNhanMotLanVaKhongTaiSuDungMaCu() throws Exception {
+    var banTam = dao.luu(banTam(null, "NV-2026-000002", HAI_DONG));
+    // Mô phỏng tệp đã lưu trước khi ứng dụng có bộ đếm.
+    Files.delete(thuMuc.resolve(".counter"));
+    var snapshot = dao.findById(banTam.maTam()).orElseThrow();
+    var cungThuMuc = new HoaDonTamFileDaoImpl(thuMuc, DONG_HO);
+
+    try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+      var a = pool.submit(() -> dao.nhanNeuKhongDoi(snapshot));
+      var b = pool.submit(() -> cungThuMuc.nhanNeuKhongDoi(snapshot));
+      assertTrue(a.get() ^ b.get());
+    }
+
+    var tiepTheo = cungThuMuc.luu(banTam(null, "NV-2026-000003", HAI_DONG));
+    assertEquals("HDT-2026-000002", tiepTheo.maTam());
+  }
+
   private static HoaDonTamDao.HoaDonTam banTam(
       String maTam, String maNV, List<HoaDonTamDao.DongTam> dongHang) {
     return new HoaDonTamDao.HoaDonTam(

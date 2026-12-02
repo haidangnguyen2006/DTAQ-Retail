@@ -49,7 +49,12 @@ public final class DbConfig {
       return DEFAULT_POOL_SIZE;
     }
     try {
-      return Integer.parseInt(value.trim());
+      int size = Integer.parseInt(value.trim());
+      if (size <= 0) {
+        log.warn("Invalid DTAQ_DB_POOL_SIZE value ({}); using default {}", size, DEFAULT_POOL_SIZE);
+        return DEFAULT_POOL_SIZE;
+      }
+      return size;
     } catch (NumberFormatException e) {
       log.warn("Invalid DTAQ_DB_POOL_SIZE value; using default {}", DEFAULT_POOL_SIZE);
       return DEFAULT_POOL_SIZE;
@@ -90,7 +95,7 @@ public final class DbConfig {
     try (Reader reader = new InputStreamReader(Files.newInputStream(path), StandardCharsets.UTF_8)) {
       properties.load(reader);
       log.info("Loaded database configuration from {}", path.toAbsolutePath());
-    } catch (IOException e) {
+    } catch (IOException | IllegalArgumentException e) {
       log.warn("Failed to load database configuration from {}: {}", path.toAbsolutePath(), e.getMessage());
     }
     return properties;

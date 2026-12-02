@@ -3,10 +3,10 @@ package com.dtaq.retail.controller;
 import com.dtaq.retail.dao.DanhMucSanPhamDao;
 import com.dtaq.retail.entity.DanhMucSanPham;
 import com.dtaq.retail.exception.DataAccessException;
+import com.dtaq.retail.session.CurrentSession;
 import com.dtaq.retail.util.MaGenerator;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -41,12 +41,7 @@ public final class DanhMucController {
    * @return danh sách danh mục, không bao giờ {@code null}
    */
   public List<DanhMucSanPham> layDanhSach() {
-    try {
-      return danhMucDao.findAll();
-    } catch (DataAccessException e) {
-      log.error("Lỗi khi tải danh sách danh mục sản phẩm", e);
-      return Collections.emptyList();
-    }
+    return danhMucDao.findAll();
   }
 
   /**
@@ -75,6 +70,7 @@ public final class DanhMucController {
    * @return kết quả thao tác kèm danh mục vừa thêm nếu thành công
    */
   public KetQua<DanhMucSanPham> themMoi(String tenDanhMuc, String moTa) {
+    CurrentSession.yeuCauDangHoatDong();
     if (tenDanhMuc == null || tenDanhMuc.isBlank()) {
       return KetQua.loi("Tên danh mục không được để trống");
     }
@@ -90,24 +86,39 @@ public final class DanhMucController {
       log.warn("Lỗi khi kiểm tra trùng tên danh mục: {}", e.getMessage());
     }
 
-    String maDanhMuc;
+    // Sinh mã và ghi trong cùng một giao dịch để khóa của MaGenerator có hiệu lực (RB03).
     try (Connection conn = dataSource.getConnection()) {
-      maDanhMuc = MaGenerator.next(conn, "DanhMucSanPham", "maDanhMuc", "DM");
-    } catch (SQLException | DataAccessException e) {
-      log.error("Lỗi khi sinh mã danh mục mới", e);
-      return KetQua.loi("Không thể khởi tạo mã danh mục mới: " + e.getMessage());
-    }
-
-    DanhMucSanPham danhMuc = new DanhMucSanPham(maDanhMuc, tenChuanHoa, moTaChuanHoa);
-    try {
-      danhMucDao.insert(danhMuc);
-      return KetQua.thanhCong(danhMuc, "Thêm danh mục sản phẩm thành công");
+      conn.setAutoCommit(false);
+      try {
+        DanhMucSanPham danhMuc = new DanhMucSanPham(
+            MaGenerator.next(conn, "DanhMucSanPham", "maDanhMuc", "DM"),
+            tenChuanHoa, moTaChuanHoa);
+        danhMucDao.insert(conn, danhMuc);
+        conn.commit();
+        return KetQua.thanhCong(danhMuc, "Thêm danh mục sản phẩm thành công");
+      } catch (RuntimeException | SQLException e) {
+        try {
+          conn.rollback();
+        } catch (SQLException rollbackEx) {
+          e.addSuppressed(rollbackEx);
+        }
+        throw e;
+      } finally {
+        try {
+          conn.setAutoCommit(true);
+        } catch (SQLException ignored) {
+          // Kết nối đóng ngay sau đây.
+        }
+      }
+    } catch (SQLException e) {
+      log.error("Lỗi khi lưu danh mục mới", e);
+      return KetQua.loi("Không thể thêm danh mục sản phẩm. Vui lòng thử lại.");
     } catch (DataAccessException e) {
       log.warn("Lỗi khi lưu danh mục mới: {}", e.getMessage());
       if (laLoiTrungLap(e)) {
         return KetQua.loi("Mã hoặc tên danh mục đã tồn tại trong hệ thống");
       }
-      return KetQua.loi(e.getMessage());
+      return KetQua.loi(DataAccessException.thongBao(e, "Không thể thêm danh mục sản phẩm"));
     }
   }
 
@@ -120,6 +131,7 @@ public final class DanhMucController {
    * @return kết quả thao tác kèm danh mục sau cập nhật nếu thành công
    */
   public KetQua<DanhMucSanPham> capNhat(String maDanhMuc, String tenDanhMuc, String moTa) {
+    CurrentSession.yeuCauDangHoatDong();
     if (maDanhMuc == null || maDanhMuc.isBlank()) {
       return KetQua.loi("Mã danh mục không được để trống");
     }
@@ -148,7 +160,7 @@ public final class DanhMucController {
       if (laLoiTrungLap(e)) {
         return KetQua.loi("Tên danh mục đã trùng với một danh mục khác trong hệ thống");
       }
-      return KetQua.loi(e.getMessage());
+      return KetQua.loi("Không thể cập nhật danh mục sản phẩm");
     }
   }
 
@@ -159,6 +171,7 @@ public final class DanhMucController {
    * @return kết quả thao tác xóa
    */
   public KetQua<Void> xoa(String maDanhMuc) {
+    CurrentSession.yeuCauDangHoatDong();
     if (maDanhMuc == null || maDanhMuc.isBlank()) {
       return KetQua.loi("Mã danh mục không được để trống");
     }
@@ -173,7 +186,7 @@ public final class DanhMucController {
       return KetQua.thanhCong(null, "Xóa danh mục sản phẩm thành công");
     } catch (DataAccessException e) {
       log.error("Lỗi khi xóa danh mục: {}", maChuanHoa, e);
-      return KetQua.loi(e.getMessage());
+      return KetQua.loi("Không thể xóa danh mục sản phẩm");
     }
   }
 

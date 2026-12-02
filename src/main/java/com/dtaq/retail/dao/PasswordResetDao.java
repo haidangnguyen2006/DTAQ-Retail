@@ -24,42 +24,18 @@ public interface PasswordResetDao {
       int soLanThu,
       Instant lastSentAt) {}
 
-  /**
-   * Ghi phiếu mới hoặc thay thế phiếu hiện có của nhân viên.
-   *
-   * @param ticket phiếu cần lưu
-   */
-  void saveTicket(Ticket ticket);
+  /** Ghi phiếu mới nếu tài khoản đã qua thời gian chờ gửi lại. */
+  boolean saveTicket(Ticket ticket);
 
-  /**
-   * Tìm phiếu đặt lại mật khẩu hiện có của nhân viên.
-   *
-   * @param maNV mã nhân viên
-   * @return phiếu tương ứng, hoặc rỗng nếu không tồn tại
-   */
+  /** Tìm phiếu đang lưu của nhân viên. */
   Optional<Ticket> findTicket(String maNV);
 
-  /**
-   * Cập nhật số lần nhập sai của phiếu.
-   *
-   * @param maNV mã nhân viên
-   * @param soLanThu số lần nhập sai mới
-   */
-  void updateAttempts(String maNV, int soLanThu);
+  /** Tăng số lần thử của đúng phiếu, trả về 0 nếu phiếu đã bị xóa hoặc thay thế. */
+  int incrementAttempts(Ticket ticket);
 
-  /**
-   * Xóa phiếu đặt lại mật khẩu của nhân viên.
-   *
-   * @param maNV mã nhân viên
-   */
-  void deleteTicket(String maNV);
+  /** Xóa đúng phiếu đã đọc hoặc đã gửi. */
+  void deleteTicket(Ticket ticket);
 
-  /**
-   * Đặt mật khẩu mới và xóa phiếu trong cùng một giao dịch: cập nhật
-   * {@code "NhanVien"."matKhau"} và xóa phiếu trong một transaction.
-   *
-   * @param maNV mã nhân viên
-   * @param newPasswordHash mật khẩu mới đã băm (BCrypt)
-   */
-  void consume(String maNV, String newPasswordHash);
+  /** Dùng một lần đúng phiếu còn hiệu lực để đổi mật khẩu của tài khoản đang hoạt động. */
+  boolean consume(Ticket ticket, String newPasswordHash, Instant now);
 }

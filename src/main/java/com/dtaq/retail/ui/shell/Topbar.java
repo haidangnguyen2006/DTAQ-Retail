@@ -52,10 +52,16 @@ public class Topbar extends JPanel {
   }
 
   private Runnable onToggleSidebar;
+  private Runnable onShowShortcuts;
 
   /** Đăng ký hành động cho nút thu gọn/mở rộng menu (chỉ là điều khiển trình bày). */
   public void setOnToggleSidebar(Runnable onToggleSidebar) {
     this.onToggleSidebar = onToggleSidebar;
+  }
+
+  /** Đăng ký hành động mở bảng hướng dẫn phím tắt (F1). */
+  public void setOnShowShortcuts(Runnable onShowShortcuts) {
+    this.onShowShortcuts = onShowShortcuts;
   }
 
   private JPanel buildLeft() {
@@ -65,7 +71,7 @@ public class Topbar extends JPanel {
     toggle.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
     toggle.setFocusable(true);
     toggle.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-    toggle.setToolTipText("Thu gọn / mở rộng menu");
+    toggle.setToolTipText("Thu gọn / mở rộng menu (Ctrl+B)");
     toggle.getAccessibleContext().setAccessibleName("Thu gọn / mở rộng menu");
     toggle.addActionListener(e -> {
       if (onToggleSidebar != null) {
@@ -123,7 +129,7 @@ public class Topbar extends JPanel {
     avatar.add(initials);
     userBtn.add(avatar);
 
-    JPanel userBlock = new JPanel(new MigLayout("insets 0, gapy 1", "[]", "[]"));
+    JPanel userBlock = new JPanel(new MigLayout("insets 0 0 0 4, gapy 1", "[]", "[]"));
     userBlock.setOpaque(false);
     JLabel nameLabel = new JLabel(nhanVien.hoTen());
     nameLabel.setFont(DtaqFonts.TABLE_HEADER);
@@ -200,7 +206,7 @@ public class Topbar extends JPanel {
 
   private JPopupMenu buildUserMenu(NhanVien nhanVien, Runnable onLogout) {
     JPopupMenu popup = new JPopupMenu();
-    popup.putClientProperty(FlatClientProperties.STYLE, "arc: 12; borderColor: #E5E7EB; border: 1,1,1,1,#E5E7EB");
+    popup.putClientProperty(FlatClientProperties.STYLE, "borderColor: " + com.dtaq.retail.ui.theme.DtaqStyles.hex(DtaqColors.BORDER));
 
     JMenuItem changePasswordItem = new JMenuItem("Đổi mật khẩu", DtaqIcons.icon("lock-keyhole", 16, DtaqColors.TEXT));
     changePasswordItem.setFont(DtaqFonts.BODY_13);
@@ -212,6 +218,18 @@ public class Topbar extends JPanel {
           new NhanVienDaoImpl(ConnectDB.getDataSource()), nhanVien).setVisible(true);
     });
     popup.add(changePasswordItem);
+
+    JMenuItem shortcutsItem = new JMenuItem("Phím tắt hệ thống (F1)", DtaqIcons.icon("info", 16, DtaqColors.TEXT));
+    shortcutsItem.setFont(DtaqFonts.BODY_13);
+    shortcutsItem.setForeground(DtaqColors.TEXT);
+    shortcutsItem.setIconTextGap(8);
+    shortcutsItem.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+    shortcutsItem.addActionListener(e -> {
+      if (onShowShortcuts != null) {
+        onShowShortcuts.run();
+      }
+    });
+    popup.add(shortcutsItem);
 
     popup.addSeparator();
 

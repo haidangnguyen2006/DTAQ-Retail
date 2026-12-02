@@ -86,6 +86,37 @@ class MaGeneratorTest {
   }
 
   @Test
+  @DisplayName("RB02: xóa danh mục có số lớn nhất thì mã kế tiếp không tái sử dụng mã đã xóa")
+  void xoaDanhMucLonNhatKhongTaiSuDungMa() throws SQLException {
+    try (PreparedStatement ps = ketNoi.prepareStatement("SELECT to_regclass('\"BoDemMa\"')");
+        ResultSet rs = ps.executeQuery()) {
+      Assumptions.assumeTrue(rs.next() && rs.getString(1) != null, "V18 chưa được áp dụng");
+    }
+    int nam = 2031;
+    ketNoi.setAutoCommit(false);
+    try {
+      String ma = MaGenerator.next(ketNoi, "DanhMucSanPham", "maDanhMuc", "DM", nam);
+      try (PreparedStatement ps = ketNoi.prepareStatement(
+          "INSERT INTO \"DanhMucSanPham\" (\"maDanhMuc\", \"tenDanhMuc\") VALUES (?, ?)")) {
+        ps.setString(1, ma);
+        ps.setString(2, "Kiểm thử RB02 " + ma);
+        ps.executeUpdate();
+      }
+      try (PreparedStatement ps = ketNoi.prepareStatement(
+          "DELETE FROM \"DanhMucSanPham\" WHERE \"maDanhMuc\" = ?")) {
+        ps.setString(1, ma);
+        assertEquals(1, ps.executeUpdate());
+      }
+
+      assertEquals(maMongDoi("DM", nam, soThuTu(ma) + 1),
+          MaGenerator.next(ketNoi, "DanhMucSanPham", "maDanhMuc", "DM", nam));
+    } finally {
+      ketNoi.rollback();
+      ketNoi.setAutoCommit(true);
+    }
+  }
+
+  @Test
   @DisplayName("Tên bảng chứa ký tự SQL bị từ chối")
   void tuChoiTenBangKhongHopLe() {
     assertThrows(IllegalArgumentException.class, () -> MaGenerator.next(
@@ -141,5 +172,46 @@ class MaGeneratorTest {
   /** Lấy phần số thứ tự ở cuối một mã đã sinh. */
   private static int soThuTu(String ma) {
     return Integer.parseInt(ma.substring(ma.lastIndexOf('-') + 1));
+  }
+
+
+  @Test
+  @DisplayName("Hai giao dịch đồng thời không nhận cùng một mã")
+  void haiGiaoDichDongThoiKhongTrungMa() throws Exception {
+    ketNoi.setAutoCommit(false);
+    java.util.concurrent.ExecutorService luong =
+        java.util.concurrent.Executors.newSingleThreadExecutor();
+    try (Connection ketNoiHai = ConnectDB.getDataSource().getConnection()) {
+      ketNoiHai.setAutoCommit(false);
+      String id1 = MaGenerator.next(ketNoi, "KhachHang", "maKH", "KH", NAM);
+      try (PreparedStatement statement = ketNoi.prepareStatement(
+          "INSERT INTO \"KhachHang\" (\"maKH\", \"hoTen\", \"soDienThoai\") VALUES (?, ?, ?)")) {
+        statement.setString(1, id1);
+        statement.setString(2, "Kiểm thử");
+        statement.setString(3, "0999999998");
+        statement.executeUpdate();
+      }
+      java.util.concurrent.Future<String> cho = luong.submit(
+          () -> MaGenerator.next(ketNoiHai, "KhachHang", "maKH", "KH", NAM));
+      assertThrows(java.util.concurrent.TimeoutException.class,
+          () -> cho.get(500, java.util.concurrent.TimeUnit.MILLISECONDS),
+          "Giao dịch thứ hai phải chờ giao dịch thứ nhất kết thúc");
+      ketNoi.commit();
+      try {
+        String id2 = cho.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals(maMongDoi("KH", NAM, soThuTu(id1) + 1), id2);
+      } finally {
+        ketNoiHai.rollback();
+        try (PreparedStatement xoa = ketNoi.prepareStatement(
+            "DELETE FROM \"KhachHang\" WHERE \"maKH\" = ?")) {
+          xoa.setString(1, id1);
+          xoa.executeUpdate();
+        }
+        ketNoi.commit();
+      }
+    } finally {
+      luong.shutdownNow();
+      ketNoi.setAutoCommit(true);
+    }
   }
 }

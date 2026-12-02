@@ -221,12 +221,16 @@ public class PhieuDoiDaoImpl implements PhieuDoiDao {
           + " WHERE \"soSerial\" = ? AND \"trangThai\" = 'DA_BAN'";
 
   private static final String UPDATE_MAY_THAY_THE =
-      "UPDATE \"SanPham\" SET \"trangThai\" = 'DA_BAN'"
-          + " WHERE \"soSerial\" = ? AND \"trangThai\" = 'SAN_SANG_BAN'";
+      "UPDATE \"SanPham\" sp SET \"trangThai\" = 'DA_BAN'"
+          + " FROM \"DongSanPham\" dsp"
+          + " WHERE sp.\"maDongSP\" = dsp.\"maDongSP\""
+          + " AND sp.\"soSerial\" = ? AND sp.\"trangThai\" = 'SAN_SANG_BAN'"
+          + " AND dsp.\"trangThaiKinhDoanh\" = TRUE";
 
   private static final String UPDATE_HOAN_TAT =
       "UPDATE \"PhieuDoi\" SET \"trangThaiXuLyPhieu\" = 'HOAN_TAT', \"ngayHoanTat\" = ?"
-          + " WHERE \"maPhieuDoi\" = ? AND \"trangThaiXuLyPhieu\" = 'CHO_XU_LY'";
+          + " WHERE \"maPhieuDoi\" = ? AND \"trangThaiXuLyPhieu\" = 'CHO_XU_LY'"
+          + " AND \"trangThaiDuyet\" = 'DA_DUYET'";
 
   private final DataSource dataSource;
 
@@ -383,6 +387,7 @@ public class PhieuDoiDaoImpl implements PhieuDoiDao {
     try {
       for (ChiTietPhieuDoi dong : chiTiet) {
         // Guard nằm trong cùng transaction với INSERT để thu hẹp khe TOCTOU giữa hai yêu cầu.
+        khoaChiTietHoaDon(ketNoi, maHDGoc, serialMayTra(dong));
         kiemTraChuaCoPhieuHieuLuc(ketNoi, maHDGoc, serialMayTra(dong));
       }
       String maPhieuDoi = MaGenerator.next(ketNoi, "PhieuDoi", "maPhieuDoi", "PD");
@@ -538,6 +543,17 @@ public class PhieuDoiDaoImpl implements PhieuDoiDao {
         throw new DataAccessException(
             "Không thể ghi dòng chi tiết phiếu đổi " + maPhieuDoi);
       }
+    }
+  }
+
+  /** Khóa dòng chi tiết hóa đơn gốc đến hết giao dịch: hai phiếu không cùng lập cho một máy (RB53). */
+  private static void khoaChiTietHoaDon(Connection ketNoi, String maHD, String soSerial)
+      throws SQLException {
+    try (PreparedStatement statement = ketNoi.prepareStatement(
+        "SELECT 1 FROM \"ChiTietHoaDon\" WHERE \"maHD\" = ? AND \"soSerial\" = ? FOR UPDATE")) {
+      statement.setString(1, maHD);
+      statement.setString(2, soSerial);
+      statement.executeQuery().close();
     }
   }
 

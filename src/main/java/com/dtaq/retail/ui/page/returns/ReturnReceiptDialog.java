@@ -91,10 +91,7 @@ public final class ReturnReceiptDialog extends ModalDialog {
     BigDecimal soTienHoan = ketQua.soTienHoan() == null ? BigDecimal.ZERO : ketQua.soTienHoan();
     if (doiMay) {
       // D17: đổi hàng chỉ ngang bằng hoặc thấp hơn, không hoàn tiền, không thu thêm.
-      String giaTriChenhLech = chenhLech.signum() == 0
-          ? "Không chênh lệch"
-          : MoneyFormat.formatVnd(chenhLech);
-      themDongTien(totals, "Chênh lệch (không hoàn):", giaTriChenhLech, true);
+      themDongTien(totals, "Chênh lệch (không hoàn):", hienThiChenhLechDoi(chenhLech), true);
       themDongTien(totals, "Hoàn tiền:", "Không hoàn tiền", false);
     } else {
       boolean hoanTrungChenhLech =
@@ -134,6 +131,12 @@ public final class ReturnReceiptDialog extends ModalDialog {
     setMinimumSize(new Dimension(RECEIPT_WIDTH + 40, 420));
   }
 
+  static String hienThiChenhLechDoi(BigDecimal chenhLech) {
+    return chenhLech == null || chenhLech.signum() == 0
+        ? "Không chênh lệch"
+        : MoneyFormat.formatVnd(chenhLech.abs());
+  }
+
   private static void themDongThongTin(JPanel panel, String nhan, String giaTri) {
     if (giaTri == null || giaTri.isBlank()) {
       return;
@@ -154,7 +157,8 @@ public final class ReturnReceiptDialog extends ModalDialog {
     label.setForeground(manh ? DtaqColors.TEXT : DtaqColors.TEXT_MUTED);
     panel.add(label);
     JLabel value = new JLabel(giaTri);
-    value.setFont(manh ? DtaqFonts.SECTION_TITLE_STRONG : DtaqFonts.BODY_13);
+    // Số tiền dùng chữ số đều cột (cùng cỡ chữ cũ).
+    value.setFont(manh ? DtaqFonts.numeric(true, 16f, 0f) : DtaqFonts.NUMERIC_13);
     value.setForeground(manh ? DtaqColors.PRIMARY_STRONG : DtaqColors.TEXT);
     panel.add(value, "align right, wrap");
   }

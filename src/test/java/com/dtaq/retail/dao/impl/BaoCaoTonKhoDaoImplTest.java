@@ -43,7 +43,7 @@ class BaoCaoTonKhoDaoImplTest {
     try (Connection connection = ConnectDB.getDataSource().getConnection();
         var statement = connection.createStatement();
         var resultSet = statement.executeQuery(
-            "SELECT CURRENT_DATE, ncc.\"maNCC\", dsp.\"maDongSP\""
+            "SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, ncc.\"maNCC\", dsp.\"maDongSP\""
                 + " FROM \"NhaCungCap\" ncc CROSS JOIN \"DongSanPham\" dsp"
                 + " ORDER BY ncc.\"maNCC\", dsp.\"maDongSP\" LIMIT 1")) {
       assertTrue(resultSet.next(), "Database cần có ít nhất một nhà cung cấp và dòng sản phẩm seed");
@@ -68,10 +68,10 @@ class BaoCaoTonKhoDaoImplTest {
   }
 
   @Test
-  @DisplayName("Lấy đúng các trạng thái còn tồn và bao gồm máy đúng ngưỡng ngày")
-  void findTonLau_locTrangThaiTonVaGomBienNguong() throws SQLException {
+  @DisplayName("Lấy đúng các trạng thái còn tồn và loại máy đúng ngưỡng ngày")
+  void findTonLau_locTrangThaiTonVaLoaiBienNguong() throws SQLException {
     int nguongNgay = 30;
-    String readyAtBoundary = insertSanPham(TrangThaiSanPham.SAN_SANG_BAN, nguongNgay);
+    insertSanPham(TrangThaiSanPham.SAN_SANG_BAN, nguongNgay);
     String readyOlder = insertSanPham(TrangThaiSanPham.SAN_SANG_BAN, nguongNgay + 1L);
     String defective = insertSanPham(TrangThaiSanPham.HANG_LOI, nguongNgay + 5L);
     String warranty = insertSanPham(TrangThaiSanPham.DANG_BAO_HANH, nguongNgay + 7L);
@@ -82,12 +82,12 @@ class BaoCaoTonKhoDaoImplTest {
 
     List<DongTonLau> rows = dao.findTonLau(nguongNgay, false);
 
-    assertEquals(Set.of(readyAtBoundary, readyOlder, defective, warranty),
+    assertEquals(Set.of(readyOlder, defective, warranty),
         serials(rows, serialPrefix), "Chỉ các trạng thái còn tồn trong fixture phải được trả về");
     DongTonLau boundary = rows.stream()
-        .filter(row -> row.soSerial().equals(readyAtBoundary)).findFirst().orElseThrow();
-    assertEquals(nguongNgay, boundary.soNgayTon(), "Số ngày bằng ngưỡng phải được lấy (>=)");
-    assertEquals(ngayHienTaiCuaDb.minusDays(nguongNgay), boundary.ngayNhapKhoBanDau());
+        .filter(row -> row.soSerial().equals(readyOlder)).findFirst().orElseThrow();
+    assertEquals(nguongNgay + 1L, boundary.soNgayTon());
+    assertEquals(ngayHienTaiCuaDb.minusDays(nguongNgay + 1L), boundary.ngayNhapKhoBanDau());
     assertEquals(maDongSP, boundary.maDongSP());
     assertTrue(!boundary.tenDongSP().isBlank());
     assertTrue(!boundary.tenDanhMuc().isBlank());
@@ -97,9 +97,9 @@ class BaoCaoTonKhoDaoImplTest {
   @Test
   @DisplayName("Checkbox chỉ sẵn sàng bán loại máy lỗi và đang bảo hành")
   void findTonLau_chiLaySanSangBan() throws SQLException {
-    String ready = insertSanPham(TrangThaiSanPham.SAN_SANG_BAN, 60);
-    insertSanPham(TrangThaiSanPham.HANG_LOI, 60);
-    insertSanPham(TrangThaiSanPham.DANG_BAO_HANH, 60);
+    String ready = insertSanPham(TrangThaiSanPham.SAN_SANG_BAN, 61);
+    insertSanPham(TrangThaiSanPham.HANG_LOI, 61);
+    insertSanPham(TrangThaiSanPham.DANG_BAO_HANH, 61);
 
     List<DongTonLau> rows = dao.findTonLau(60, true);
 

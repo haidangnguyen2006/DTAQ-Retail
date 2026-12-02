@@ -13,6 +13,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
@@ -24,6 +25,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -61,7 +64,7 @@ public class ManagerHomePage implements Page {
   private final NhanVien nhanVien;
   private final JPanel view;
 
-  private final JLabel approvalSubtitle = new JLabel("Các yêu cầu đổi trả lập hôm nay cần quản lý xác nhận");
+  private final JLabel approvalSubtitle = new JLabel("Các yêu cầu đổi trả đang chờ quản lý xác nhận");
   private final StatusPill totalRefundPill = StatusPill.neutral("Tổng hoàn dự kiến 0 VNĐ");
   private final DefaultTableModel tableModel = DataTable.readOnlyModel(
       new String[] {"Mã phiếu", "Mã HĐ gốc", "Khách hàng & SĐT", "Hoàn dự kiến", "Nhân viên lập", "Lý do đổi/trả", "Thao tác"}, 6);
@@ -91,7 +94,7 @@ public class ManagerHomePage implements Page {
     view.setBackground(DtaqColors.BG_APP);
 
     PageHeader header = new PageHeader(
-        "Trang chủ Quản lý", "Tổng hợp các yêu cầu phê duyệt và tình trạng vận hành hệ thống.");
+        "Trang chủ Quản lý", null);
     header.setTrailing(StatusPill.neutral(DateFormats.formatDate(LocalDate.now())));
     view.add(header, "growx, wrap");
 
@@ -160,7 +163,8 @@ public class ManagerHomePage implements Page {
     Card card = new Card(DtaqSpacing.CARD_PADDING_COMPACT, 10, DtaqSpacing.RADIUS_L);
     JPanel row = new JPanel(new MigLayout("insets 0, gapx 12", "[][]", "[center]"));
     row.setOpaque(false);
-    clockLabel.setFont(DtaqFonts.BODY_14);
+    // Đồng hồ cập nhật mỗi giây: chữ số đều cột để chữ không "nhảy" bề rộng.
+    clockLabel.setFont(DtaqFonts.numeric(false, 14f, 0f));
     clockLabel.setForeground(DtaqColors.TEXT);
     row.add(new ActivityItem("clock", false, "Thời gian hiện tại", null));
     row.add(clockLabel);
@@ -185,10 +189,10 @@ public class ManagerHomePage implements Page {
     approvals.clear();
     tableModel.setRowCount(0);
     if (newApprovals == null || newApprovals.isEmpty()) {
-      approvalSubtitle.setText("Các yêu cầu đổi trả lập hôm nay cần quản lý xác nhận");
+      approvalSubtitle.setText("Các yêu cầu đổi trả đang chờ quản lý xác nhận");
       totalRefundPill.setText("Tổng hoàn dự kiến 0 VNĐ");
-      approvalState.showEmpty("circle-check", "Không có yêu cầu chờ duyệt hôm nay",
-          "Phiếu của các ngày trước xem tại mục Phê duyệt đổi trả.");
+      approvalState.showEmpty("circle-check", "Không có yêu cầu chờ duyệt",
+          "Mọi phiếu đổi/trả cần phê duyệt đã được xử lý.");
       return;
     }
     approvals.addAll(newApprovals);
@@ -199,7 +203,7 @@ public class ManagerHomePage implements Page {
           r.maPhieu(), r.maHDGoc(), new String[] {r.tenKH(), r.sdtKH()},
           r.hoanDuKien(), r.nhanVienLap(), r.lyDo(), ""});
     }
-    approvalSubtitle.setText(newApprovals.size() + " phiếu lập hôm nay chưa được xử lý");
+    approvalSubtitle.setText(newApprovals.size() + " phiếu đang chờ duyệt");
     totalRefundPill.setText("Tổng hoàn dự kiến " + MoneyFormat.formatVnd(total));
     approvalState.showContent();
   }
@@ -262,6 +266,11 @@ public class ManagerHomePage implements Page {
   /** Nhận yêu cầu nạp lại số liệu hôm nay mỗi khi trang được mở. */
   public void setOnShow(Runnable listener) {
     this.onShowListener = listener;
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshManagerHome", this::onShow);
   }
 
   @Override

@@ -2,6 +2,7 @@ package com.dtaq.retail.dao.impl;
 
 import com.dtaq.retail.dao.PasswordResetDao;
 import com.dtaq.retail.exception.DataAccessException;
+import com.dtaq.retail.util.OtpCodes;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -25,20 +26,27 @@ public class PasswordResetDaoImpl implements PasswordResetDao {
           + " \"taoLuc\" = EXCLUDED.\"taoLuc\","
           + " \"hetHanLuc\" = EXCLUDED.\"hetHanLuc\","
           + " \"soLanThu\" = EXCLUDED.\"soLanThu\","
-          + " \"lanGuiCuoi\" = EXCLUDED.\"lanGuiCuoi\"";
+          + " \"lanGuiCuoi\" = EXCLUDED.\"lanGuiCuoi\""
+          + " WHERE \"DatLaiMatKhau\".\"lanGuiCuoi\" <= ?";
 
   private static final String SELECT_TICKET =
       "SELECT \"maNV\", \"maBam\", \"taoLuc\", \"hetHanLuc\", \"soLanThu\", \"lanGuiCuoi\""
           + " FROM \"DatLaiMatKhau\" WHERE \"maNV\" = ?";
 
-  private static final String UPDATE_ATTEMPTS =
-      "UPDATE \"DatLaiMatKhau\" SET \"soLanThu\" = ? WHERE \"maNV\" = ?";
+  private static final String DIEU_KIEN_PHIEU =
+      " WHERE \"maNV\" = ? AND \"maBam\" = ? AND \"taoLuc\" = ?";
 
-  private static final String DELETE_TICKET =
-      "DELETE FROM \"DatLaiMatKhau\" WHERE \"maNV\" = ?";
+  private static final String INCREMENT_ATTEMPTS =
+      "UPDATE \"DatLaiMatKhau\" SET \"soLanThu\" = \"soLanThu\" + 1"
+          + DIEU_KIEN_PHIEU + " AND \"soLanThu\" < ? RETURNING \"soLanThu\"";
+
+  private static final String DELETE_TICKET = "DELETE FROM \"DatLaiMatKhau\"" + DIEU_KIEN_PHIEU;
+
+  private static final String CONSUME_TICKET = DELETE_TICKET
+      + " AND \"soLanThu\" < ? AND \"hetHanLuc\" > ?";
 
   private static final String UPDATE_MAT_KHAU =
-      "UPDATE \"NhanVien\" SET \"matKhau\" = ? WHERE \"maNV\" = ?";
+      "UPDATE \"NhanVien\" SET \"matKhau\" = ? WHERE \"maNV\" = ? AND \"trangThaiHoatDong\"";
 
   private final DataSource dataSource;
 
@@ -52,7 +60,7 @@ public class PasswordResetDaoImpl implements PasswordResetDao {
   }
 
   @Override
-  public void saveTicket(Ticket ticket) {
+  public boolean saveTicket(Ticket ticket) {
     Objects.requireNonNull(ticket, "ticket");
     try (Connection connection = dataSource.getConnection();
         PreparedStatement statement = connection.prepareStatement(SAVE_TICKET)) {
@@ -62,7 +70,8 @@ public class PasswordResetDaoImpl implements PasswordResetDao {
       setInstant(statement, 4, ticket.expiresAt());
       statement.setInt(5, ticket.soLanThu());
       setInstant(statement, 6, ticket.lastSentAt());
-      statement.executeUpdate();
+      setInstant(statement, 7, ticket.lastSentAt().minus(OtpCodes.THOI_GIAN_CHO_GUI_LAI));
+      return statement.executeUpdate() == 1;
     } catch (SQLException e) {
       throw new DataAccessException("Không thể lưu phiếu đặt lại mật khẩu", e);
     }
@@ -91,22 +100,24 @@ public class PasswordResetDaoImpl implements PasswordResetDao {
   }
 
   @Override
-  public void updateAttempts(String maNV, int soLanThu) {
+  public int incrementAttempts(Ticket ticket) {
     try (Connection connection = dataSource.getConnection();
-        PreparedStatement statement = connection.prepareStatement(UPDATE_ATTEMPTS)) {
-      statement.setInt(1, soLanThu);
-      statement.setString(2, maNV);
-      statement.executeUpdate();
+        PreparedStatement statement = connection.prepareStatement(INCREMENT_ATTEMPTS)) {
+      datDinhDanh(statement, ticket);
+      statement.setInt(4, OtpCodes.SO_LAN_THU_TOI_DA);
+      try (ResultSet rs = statement.executeQuery()) {
+        return rs.next() ? rs.getInt(1) : 0;
+      }
     } catch (SQLException e) {
       throw new DataAccessException("Không thể cập nhật số lần thử đặt lại mật khẩu", e);
     }
   }
 
   @Override
-  public void deleteTicket(String maNV) {
+  public void deleteTicket(Ticket ticket) {
     try (Connection connection = dataSource.getConnection();
         PreparedStatement statement = connection.prepareStatement(DELETE_TICKET)) {
-      statement.setString(1, maNV);
+      datDinhDanh(statement, ticket);
       statement.executeUpdate();
     } catch (SQLException e) {
       throw new DataAccessException("Không thể xóa phiếu đặt lại mật khẩu", e);
@@ -114,57 +125,43 @@ public class PasswordResetDaoImpl implements PasswordResetDao {
   }
 
   @Override
-  public void consume(String maNV, String newPasswordHash) {
+  public boolean consume(Ticket ticket, String newPasswordHash, Instant now) {
     try (Connection connection = dataSource.getConnection()) {
-      try {
-        connection.setAutoCommit(false);
-        updateMatKhau(connection, maNV, newPasswordHash);
-        deleteTicket(connection, maNV);
+      connection.setAutoCommit(false);
+      try (PreparedStatement claim = connection.prepareStatement(CONSUME_TICKET);
+          PreparedStatement update = connection.prepareStatement(UPDATE_MAT_KHAU)) {
+        datDinhDanh(claim, ticket);
+        claim.setInt(4, OtpCodes.SO_LAN_THU_TOI_DA);
+        setInstant(claim, 5, now);
+        if (claim.executeUpdate() != 1) {
+          connection.rollback();
+          return false;
+        }
+        update.setString(1, newPasswordHash);
+        update.setString(2, ticket.maNV());
+        if (update.executeUpdate() != 1) {
+          connection.rollback();
+          return false;
+        }
         connection.commit();
-      } catch (SQLException e) {
-        rollbackQuietly(connection);
-        throw new DataAccessException("Không thể hoàn tất đặt lại mật khẩu", e);
-      } finally {
-        restoreAutoCommit(connection);
+        return true;
+      } catch (SQLException | RuntimeException e) {
+        try {
+          connection.rollback();
+        } catch (SQLException rollbackError) {
+          e.addSuppressed(rollbackError);
+        }
+        throw e;
       }
     } catch (SQLException e) {
       throw new DataAccessException("Không thể hoàn tất đặt lại mật khẩu", e);
     }
   }
 
-  private void updateMatKhau(Connection connection, String maNV, String newPasswordHash)
-      throws SQLException {
-    try (PreparedStatement statement = connection.prepareStatement(UPDATE_MAT_KHAU)) {
-      statement.setString(1, newPasswordHash);
-      statement.setString(2, maNV);
-      if (statement.executeUpdate() != 1) {
-        connection.rollback();
-        throw new DataAccessException("Không thể hoàn tất đặt lại mật khẩu");
-      }
-    }
-  }
-
-  private void deleteTicket(Connection connection, String maNV) throws SQLException {
-    try (PreparedStatement statement = connection.prepareStatement(DELETE_TICKET)) {
-      statement.setString(1, maNV);
-      statement.executeUpdate();
-    }
-  }
-
-  private void rollbackQuietly(Connection connection) {
-    try {
-      connection.rollback();
-    } catch (SQLException ignored) {
-      // Giữ nguyên lỗi gốc; không ghi log nội dung phiếu hay mã băm.
-    }
-  }
-
-  private void restoreAutoCommit(Connection connection) {
-    try {
-      connection.setAutoCommit(true);
-    } catch (SQLException ignored) {
-      // Connection đã đóng hoặc không khôi phục được; pool sẽ tự loại bỏ connection này.
-    }
+  private static void datDinhDanh(PreparedStatement statement, Ticket ticket) throws SQLException {
+    statement.setString(1, ticket.maNV());
+    statement.setString(2, ticket.codeHash());
+    setInstant(statement, 3, ticket.createdAt());
   }
 
   private static void setInstant(PreparedStatement statement, int index, Instant instant)

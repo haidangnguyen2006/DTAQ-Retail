@@ -23,15 +23,18 @@ public final class ThongKeNhanVienDaoImpl implements ThongKeNhanVienDao {
           + " WHERE hd.\"trangThaiThanhToan\" = TRUE AND hd.\"ngayLap\" BETWEEN ? AND ?"
           + " GROUP BY hd.\"nhanVienLap\")";
 
-  /** Máy trên phiếu trả hoàn tất trong kỳ, định giá theo chi tiết hóa đơn gốc. */
+  /** Máy trên phiếu trả hoàn tất trong kỳ, định giá theo chi tiết hóa đơn gốc (khử trùng theo serial). */
   private static final String CTE_TRA =
       "tra AS (SELECT hd.\"nhanVienLap\" AS \"maNV\", SUM(ct.\"tienSauKhuyenMai\") AS \"dieuChinh\""
-          + " FROM \"PhieuTra\" pt"
-          + " JOIN \"ChiTietPhieuTra\" c ON c.\"maPhieuTra\" = pt.\"maPhieuTra\""
-          + " JOIN \"ChiTietHoaDon\" ct ON ct.\"maHD\" = c.\"maHD\" AND ct.\"soSerial\" = c.\"soSerial\""
-          + " JOIN \"HoaDon\" hd ON hd.\"maHD\" = c.\"maHD\""
-          + " WHERE pt.\"trangThaiXuLyPhieu\" = 'HOAN_TAT' AND hd.\"trangThaiThanhToan\" = TRUE"
-          + " AND pt.\"ngayHoanTat\" BETWEEN ? AND ?"
+          + " FROM (SELECT DISTINCT c.\"maHD\", c.\"soSerial\""
+          + "   FROM \"PhieuTra\" pt"
+          + "   JOIN \"ChiTietPhieuTra\" c ON c.\"maPhieuTra\" = pt.\"maPhieuTra\""
+          + "   WHERE pt.\"trangThaiXuLyPhieu\" = 'HOAN_TAT'"
+          + "   AND pt.\"trangThaiDuyet\" IN ('KHONG_CAN_DUYET', 'DA_DUYET')"
+          + "   AND pt.\"ngayHoanTat\" BETWEEN ? AND ?) daTra"
+          + " JOIN \"ChiTietHoaDon\" ct ON ct.\"maHD\" = daTra.\"maHD\" AND ct.\"soSerial\" = daTra.\"soSerial\""
+          + " JOIN \"HoaDon\" hd ON hd.\"maHD\" = daTra.\"maHD\""
+          + " WHERE hd.\"trangThaiThanhToan\" = TRUE"
           + " GROUP BY hd.\"nhanVienLap\")";
 
   private static final String SELECT_THONG_KE =
@@ -58,16 +61,21 @@ public final class ThongKeNhanVienDaoImpl implements ThongKeNhanVienDao {
           + " ORDER BY hd.\"ngayLap\", hd.\"maHD\"";
 
   private static final String SELECT_DIEU_CHINH =
-      "SELECT pt.\"maPhieuTra\", pt.\"hoaDon\", pt.\"ngayHoanTat\","
-          + " COUNT(c.\"soSerial\") AS \"soMay\", SUM(ct.\"tienSauKhuyenMai\") AS \"giaTriTru\""
-          + " FROM \"PhieuTra\" pt"
-          + " JOIN \"ChiTietPhieuTra\" c ON c.\"maPhieuTra\" = pt.\"maPhieuTra\""
-          + " JOIN \"ChiTietHoaDon\" ct ON ct.\"maHD\" = c.\"maHD\" AND ct.\"soSerial\" = c.\"soSerial\""
-          + " JOIN \"HoaDon\" hd ON hd.\"maHD\" = c.\"maHD\""
-          + " WHERE pt.\"trangThaiXuLyPhieu\" = 'HOAN_TAT' AND hd.\"trangThaiThanhToan\" = TRUE"
-          + " AND pt.\"ngayHoanTat\" BETWEEN ? AND ? AND hd.\"nhanVienLap\" = ?"
-          + " GROUP BY pt.\"maPhieuTra\", pt.\"hoaDon\", pt.\"ngayHoanTat\""
-          + " ORDER BY pt.\"ngayHoanTat\", pt.\"maPhieuTra\"";
+      "SELECT daTra.\"maPhieuTra\", daTra.\"hoaDon\", daTra.\"ngayHoanTat\","
+          + " COUNT(daTra.\"soSerial\") AS \"soMay\", SUM(ct.\"tienSauKhuyenMai\") AS \"giaTriTru\""
+          + " FROM (SELECT DISTINCT ON (c.\"maHD\", c.\"soSerial\")"
+          + "   pt.\"maPhieuTra\", pt.\"hoaDon\", pt.\"ngayHoanTat\", c.\"maHD\", c.\"soSerial\""
+          + "   FROM \"PhieuTra\" pt"
+          + "   JOIN \"ChiTietPhieuTra\" c ON c.\"maPhieuTra\" = pt.\"maPhieuTra\""
+          + "   JOIN \"HoaDon\" hd ON hd.\"maHD\" = c.\"maHD\""
+          + "   WHERE pt.\"trangThaiXuLyPhieu\" = 'HOAN_TAT'"
+          + "   AND pt.\"trangThaiDuyet\" IN ('KHONG_CAN_DUYET', 'DA_DUYET')"
+          + "   AND hd.\"trangThaiThanhToan\" = TRUE"
+          + "   AND pt.\"ngayHoanTat\" BETWEEN ? AND ? AND hd.\"nhanVienLap\" = ?"
+          + "   ORDER BY c.\"maHD\", c.\"soSerial\", pt.\"ngayHoanTat\", pt.\"maPhieuTra\") daTra"
+          + " JOIN \"ChiTietHoaDon\" ct ON ct.\"maHD\" = daTra.\"maHD\" AND ct.\"soSerial\" = daTra.\"soSerial\""
+          + " GROUP BY daTra.\"maPhieuTra\", daTra.\"hoaDon\", daTra.\"ngayHoanTat\""
+          + " ORDER BY daTra.\"ngayHoanTat\", daTra.\"maPhieuTra\"";
 
   private final DataSource dataSource;
 

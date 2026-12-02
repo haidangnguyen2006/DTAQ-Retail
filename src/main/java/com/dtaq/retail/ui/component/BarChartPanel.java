@@ -2,6 +2,7 @@ package com.dtaq.retail.ui.component;
 
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
+import com.dtaq.retail.util.TienUtil;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
@@ -10,6 +11,7 @@ import java.awt.RenderingHints;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -22,17 +24,25 @@ import javax.swing.ToolTipManager;
  */
 public class BarChartPanel extends JPanel {
 
-  public record BarPoint(String label, double valueMillions) {}
+  public record BarPoint(String label, double valueMillions, String tooltipLabel, BigDecimal amountVnd) {
+    public BarPoint(String label, double valueMillions) {
+      this(label, valueMillions, label, null);
+    }
+
+    public static BarPoint fromVnd(String label, String tooltipLabel, BigDecimal amount) {
+      return new BarPoint(label, amount.movePointLeft(6).doubleValue(), tooltipLabel, amount);
+    }
+  }
 
   private static final Locale VI = Locale.of("vi", "VN");
   private static final int AXIS_STEPS = 4;
+  private static final int MAX_VALUE_LABELS = 30;
   private static final int LEFT_MARGIN = 56;
   private static final int RIGHT_MARGIN = 24;
   private static final int TOP_MARGIN = 30;
   private static final int BOTTOM_MARGIN = 36;
 
   private final List<BarPoint> points = new ArrayList<>();
-  private final List<Rectangle2D> barBounds = new ArrayList<>();
   private double axisMax = AXIS_STEPS;
   private float reveal = 1f;
   private com.formdev.flatlaf.util.Animator revealAnimator;
@@ -109,13 +119,18 @@ public class BarChartPanel extends JPanel {
 
   @Override
   public String getToolTipText(MouseEvent event) {
-    for (int i = 0; i < barBounds.size(); i++) {
-      if (barBounds.get(i).contains(event.getPoint())) {
-        BarPoint p = points.get(i);
-        return p.label() + ": " + formatValue(p.valueMillions()) + " " + valueSuffix;
-      }
+    int chartWidth = getWidth() - LEFT_MARGIN - RIGHT_MARGIN;
+    int x = event.getX() - LEFT_MARGIN;
+    int bottom = getHeight() - BOTTOM_MARGIN;
+    if (points.isEmpty() || x < 0 || x >= chartWidth || event.getY() < TOP_MARGIN || event.getY() > bottom) {
+      return null;
     }
-    return null;
+    // Dùng cả ô của cột để dễ rê chuột, kể cả ở kỳ không phát sinh doanh thu.
+    int index = (int) ((long) x * points.size() / chartWidth);
+    BarPoint point = points.get(index);
+    String value = point.amountVnd() != null ? TienUtil.dinhDang(point.amountVnd())
+        : formatValue(point.valueMillions()) + " " + valueSuffix;
+    return point.tooltipLabel() + ": " + value;
   }
 
   @Override
@@ -124,7 +139,6 @@ public class BarChartPanel extends JPanel {
     Graphics2D g2 = (Graphics2D) g.create();
     g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
     g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-    barBounds.clear();
 
     int width = getWidth();
     int height = getHeight();
@@ -144,6 +158,10 @@ public class BarChartPanel extends JPanel {
 
     int chartHeight = height - TOP_MARGIN - BOTTOM_MARGIN;
     int chartWidth = width - LEFT_MARGIN - RIGHT_MARGIN;
+    if (chartWidth <= 0 || chartHeight <= 0) {
+      g2.dispose();
+      return;
+    }
 
     // Trục tung + đường lưới
     for (int i = 0; i <= AXIS_STEPS; i++) {
@@ -158,39 +176,45 @@ public class BarChartPanel extends JPanel {
     }
 
     int n = points.size();
-    int slotWidth = chartWidth / n;
-    int barWidth = Math.min(56, (int) (slotWidth * 0.55));
+    double slotWidth = (double) chartWidth / n;
+    double barWidth = Math.min(56, Math.max(Math.min(1, slotWidth), slotWidth * 0.55));
+    boolean showValueLabels = n <= MAX_VALUE_LABELS;
 
     // Nhãn trục X cách quãng khi khe hẹp hơn nhãn dài nhất; tooltip vẫn đủ từng cột.
     int widest = 0;
     for (BarPoint p : points) {
       widest = Math.max(widest, g2.getFontMetrics(DtaqFonts.HINT).stringWidth(p.label()));
     }
-    int labelStep = Math.max(1, (int) Math.ceil((widest + 8.0) / Math.max(1, slotWidth)));
+    int labelStep = Math.max(1, (int) Math.ceil((widest + 8.0) / slotWidth));
 
     for (int i = 0; i < n; i++) {
       BarPoint pt = points.get(i);
-      int slotCenterX = LEFT_MARGIN + i * slotWidth + slotWidth / 2;
-      int barX = slotCenterX - barWidth / 2;
+      double slotCenterX = LEFT_MARGIN + (i + 0.5) * slotWidth;
+      double barX = slotCenterX - barWidth / 2;
       int barH = (int) ((pt.valueMillions() / axisMax) * chartHeight * reveal);
       int barY = TOP_MARGIN + chartHeight - barH;
 
-      g2.setColor(DtaqColors.CHART_1);
-      g2.fill(new RoundRectangle2D.Float(barX, barY, barWidth, Math.max(barH, 2), 8, 8));
-      barBounds.add(new Rectangle2D.Double(barX, barY, barWidth, Math.max(barH, 2)));
-
-      // Cột 0 không ghi nhãn giá trị để biểu đồ nhiều ngày không bị rối.
+      int drawH = Math.max(barH, 2);
       if (pt.valueMillions() > 0) {
+        g2.setColor(DtaqColors.CHART_1);
+        // Đầu cột bo 4px, chân cột vuông để cột "đứng" trên trục.
+        g2.fill(new RoundRectangle2D.Double(barX, barY, barWidth, drawH, 8, 8));
+        int flat = drawH / 2;
+        g2.fill(new Rectangle2D.Double(barX, barY + drawH - flat, barWidth, flat));
+      }
+
+      if (showValueLabels && pt.valueMillions() > 0) {
         String valStr = formatValue(pt.valueMillions()) + " " + valueSuffix;
-        g2.setFont(DtaqFonts.CAPTION);
+        g2.setFont(DtaqFonts.NUMERIC_12);
         g2.setColor(DtaqColors.alpha(DtaqColors.TEXT, reveal));
-        g2.drawString(valStr, slotCenterX - g2.getFontMetrics().stringWidth(valStr) / 2, barY - 6);
+        g2.drawString(valStr, (float) (slotCenterX - g2.getFontMetrics().stringWidth(valStr) / 2.0), barY - 6);
       }
 
       g2.setFont(DtaqFonts.HINT);
       g2.setColor(DtaqColors.TEXT_MUTED);
       if (i % labelStep == 0) {
-        g2.drawString(pt.label(), slotCenterX - g2.getFontMetrics().stringWidth(pt.label()) / 2, height - 12);
+        g2.drawString(pt.label(),
+            (float) (slotCenterX - g2.getFontMetrics().stringWidth(pt.label()) / 2.0), height - 12);
       }
     }
 

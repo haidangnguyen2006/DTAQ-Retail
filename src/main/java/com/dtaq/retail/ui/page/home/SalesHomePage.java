@@ -11,12 +11,15 @@ import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.ui.format.PersonNames;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.table.DefaultTableModel;
@@ -44,15 +47,16 @@ public class SalesHomePage implements Page {
   private final NhanVien nhanVien;
   private final JPanel view;
   private final KpiCard kpiInvoices =
-      new KpiCard("Hóa đơn hôm nay", "—", "Hóa đơn đã thanh toán đủ");
+      new KpiCard("Hóa đơn hôm nay", "—", "Hóa đơn đã thanh toán đủ").withIcon("receipt-text", com.dtaq.retail.ui.theme.DtaqColors.CHART_1);
   private final KpiCard kpiCash =
-      new KpiCard("Tiền mặt đã thu hôm nay", "—", "Bao gồm tiền thuế");
+      new KpiCard("Tiền mặt đã thu hôm nay", "—", "Bao gồm tiền thuế").withIcon("banknote", com.dtaq.retail.ui.theme.DtaqColors.CHART_3);
   private final KpiCard kpiCustomers =
-      new KpiCard("Khách đã phục vụ hôm nay", "—", "Khách hàng có hóa đơn hôm nay");
+      new KpiCard("Khách đã phục vụ hôm nay", "—", "Khách hàng có hóa đơn hôm nay").withIcon("users", com.dtaq.retail.ui.theme.DtaqColors.CHART_5);
   private final DefaultTableModel tableModel =
       DataTable.readOnlyModel(new String[] {"Hóa đơn", "Khách hàng", "Tổng thanh toán", "Trạng thái"});
   private final DataTable dataTable = new DataTable(tableModel, 48);
   private final StatefulView tableState;
+  private final DtaqButton invoiceBtn = DtaqButton.primary("Lập hóa đơn", "receipt-text");
 
   private Consumer<PageId> onNavigateListener;
   private Runnable onShowListener;
@@ -68,10 +72,10 @@ public class SalesHomePage implements Page {
 
     PageHeader header = new PageHeader(
         getGreetingTime() + ", " + PersonNames.shortName(nhanVien.hoTen()),
-        "Bắt đầu một phiên bán hàng hiệu quả.");
+        null);
     DtaqButton customersBtn = DtaqButton.secondary("Quản lý khách hàng", "users");
     customersBtn.addActionListener(e -> navigate(PageId.CUSTOMERS));
-    DtaqButton invoiceBtn = DtaqButton.primary("Lập hóa đơn", "receipt-text");
+    invoiceBtn.setShortcutKey("F4");
     invoiceBtn.addActionListener(e -> navigate(PageId.RETAIL_INVOICE));
     header.setTrailing(customersBtn, invoiceBtn);
     view.add(header, "growx, wrap");
@@ -139,6 +143,12 @@ public class SalesHomePage implements Page {
   /** Nhận yêu cầu nạp lại số liệu mỗi khi trang được mở. */
   public void setOnShow(Runnable listener) {
     this.onShowListener = listener;
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "quickInvoice", invoiceBtn);
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshSalesHome", this::onShow);
   }
 
   @Override

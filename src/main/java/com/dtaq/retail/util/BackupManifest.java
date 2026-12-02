@@ -14,6 +14,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -88,6 +89,9 @@ public final class BackupManifest {
    */
   public static BackupRecord read(Path metaFile) throws IOException {
     Objects.requireNonNull(metaFile, "metaFile");
+    if (Files.isSymbolicLink(metaFile)) {
+      throw loi("metadata không được là liên kết tượng trưng");
+    }
     String noiDung = Files.readString(metaFile, StandardCharsets.UTF_8).trim();
     if (!noiDung.startsWith("{") || !noiDung.endsWith("}")) {
       throw loi("không phải đối tượng JSON");
@@ -97,11 +101,24 @@ public final class BackupManifest {
     if (tenTep == null || tenTep.isBlank()) {
       throw loi("filePath rỗng");
     }
+    tenTep = tenTep.trim();
+    if (tenTep.contains("/") || tenTep.contains("\\") || tenTep.contains("..")
+        || tenTep.startsWith("-") || !tenTep.endsWith(DUMP_SUFFIX)
+        || tenTep.length() <= DUMP_SUFFIX.length()) {
+      throw loi("filePath không hợp lệ: " + tenTep);
+    }
+    if (!tenTep.equals(dumpPathFor(metaFile).getFileName().toString())) {
+      throw loi("tên tệp dump không khớp với tệp metadata");
+    }
     long fileSize = docSo(noiDung, "fileSize");
     if (fileSize < 0) {
       throw loi("fileSize âm");
     }
     String sha256 = docChuoi(noiDung, "sha256", false);
+    if (sha256 != null) {
+      sha256 = sha256.trim();
+      sha256 = sha256.isEmpty() ? null : sha256.toLowerCase(Locale.ROOT);
+    }
     String loai = docChuoi(noiDung, "loai", true);
     String trangThai = docChuoi(noiDung, "trangThai", true);
     String thongBao = docChuoi(noiDung, "thongBao", false);
@@ -129,8 +146,11 @@ public final class BackupManifest {
       throw loi("createdAt không hợp lệ: " + createdAt);
     }
 
-    Path thuMuc = metaFile.toAbsolutePath().getParent();
-    Path filePath = thuMuc == null ? Path.of(tenTep) : thuMuc.resolve(tenTep);
+    Path thuMuc = metaFile.toAbsolutePath().normalize().getParent();
+    Path filePath = thuMuc == null ? Path.of(tenTep) : thuMuc.resolve(tenTep).normalize();
+    if (thuMuc != null && !Objects.equals(filePath.getParent(), thuMuc)) {
+      throw loi("filePath vượt ra ngoài thư mục sao lưu: " + tenTep);
+    }
     return new BackupRecord(null, filePath, fileSize, sha256, loaiSaoLuu, trangThaiSaoLuu,
         thongBao, thoiDiem, createdBy, phienBanPg, tenCsdl);
   }

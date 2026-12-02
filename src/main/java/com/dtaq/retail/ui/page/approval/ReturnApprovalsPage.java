@@ -2,6 +2,8 @@ package com.dtaq.retail.ui.page.approval;
 
 import com.dtaq.retail.controller.PheDuyetDoiTraController;
 import com.dtaq.retail.dao.PhieuDuyet;
+import com.dtaq.retail.ui.component.Pagination;
+import com.dtaq.retail.ui.component.PagedLoader;
 import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.ConfirmDialog;
 import com.dtaq.retail.ui.component.DataTable;
@@ -13,11 +15,14 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.page.home.ApprovalDecisionDialog;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingWorker;
@@ -48,6 +53,9 @@ public class ReturnApprovalsPage implements Page {
       new String[] {"Mã phiếu", "Loại", "Mã HĐ gốc", "Khách hàng", "SĐT", "Hoàn dự kiến",
           "Nhân viên lập", "Lý do", "Ngày tạo", ""},
       9);
+  private final Pagination trangPagination = new Pagination();
+  private final PagedLoader<PhieuDuyet> trang =
+      new PagedLoader<>(trangPagination, 20, "phiếu", this::veTrang);
   private final DataTable dataTable = new DataTable(tableModel, 50);
   private final StatefulView tableState;
   private final List<PhieuDuyet> cachedList = new ArrayList<>();
@@ -67,13 +75,13 @@ public class ReturnApprovalsPage implements Page {
 
     PageHeader header = new PageHeader(
         "Phê duyệt yêu cầu đổi trả",
-        "Kiểm tra phiếu đổi/trả vượt hạn mức trước khi nhân viên hoàn tất giao dịch.");
+        null);
     view.add(header, "growx, wrap");
 
     dataTable.setCodeColumn(0);
     dataTable.setCodeColumn(2);
     dataTable.setMoneyColumn(5);
-    dataTable.setColumnWidths(120, 90, 130, 170, 120, 140, 150, 240, 110, 180);
+    dataTable.setColumnWidths(120, 75, 120, 130, 100, 110, 115, 140, 90, 160);
     dataTable.setActionColumn(9,
         RowAction.primary("Phê duyệt", row -> moQuyetDinh(true, row)),
         RowAction.danger("Từ chối", row -> moQuyetDinh(false, row)));
@@ -87,6 +95,7 @@ public class ReturnApprovalsPage implements Page {
 
     Card tableCard = Card.standard();
     tableCard.setBody(tableState);
+    tableCard.add(trangPagination, "growx");
     view.add(tableCard, "grow, push");
   }
 
@@ -113,6 +122,11 @@ public class ReturnApprovalsPage implements Page {
   @Override
   public boolean scrollable() {
     return false;
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshApprovals", this::taiDanhSach);
   }
 
   @Override
@@ -155,6 +169,11 @@ public class ReturnApprovalsPage implements Page {
   }
 
   private void renderDanhSach(List<PhieuDuyet> danhSach) {
+    trang.datDanhSach(danhSach == null ? List.of() : danhSach);
+  }
+
+  /** Vẽ một trang; {@link #cachedList} giữ đúng các dòng đang hiển thị. */
+  private void veTrang(List<PhieuDuyet> danhSach) {
     cachedList.clear();
     tableModel.setRowCount(0);
 

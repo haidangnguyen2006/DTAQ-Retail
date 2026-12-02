@@ -24,6 +24,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Điều phối việc xử lý sự cố sức khỏe dữ liệu do HealthMonitor phát hiện.
@@ -39,6 +41,8 @@ import javax.sql.DataSource;
  * nó ngoài luồng giao diện.
  */
 public final class IncidentController {
+
+  private static final Logger log = LoggerFactory.getLogger(IncidentController.class);
 
   private static final String LOI_QUYEN =
       "Chức năng này chỉ dành cho nhân viên quản lý";
@@ -132,12 +136,50 @@ public final class IncidentController {
     Objects.requireNonNull(backup, "backup");
     BackupRecord ketQua = restoreService.phucHoi(
         backup, nv.maNV(), true, BackupRecord.LoaiSaoLuu.MANUAL_RESTORE);
-    incidentDao.capNhatKetThuc(
-        incident.id(),
-        HealthIncident.TrangThai.RESOLVED_RESTORED,
-        Instant.now(),
-        nv.maNV(),
-        backup.fileName());
+    Instant now = Instant.now();
+    try {
+      boolean daCapNhat = false;
+      if (incident.id() != null) {
+        Optional<HealthIncident> hienCo = incidentDao.findById(incident.id());
+        if (hienCo.isPresent() && hienCo.get().dangCho()
+            && Objects.equals(hienCo.get().detail(), incident.detail())) {
+          incidentDao.capNhatKetThuc(
+              incident.id(),
+              HealthIncident.TrangThai.RESOLVED_RESTORED,
+              now,
+              nv.maNV(),
+              backup.fileName());
+          daCapNhat = true;
+        }
+      }
+      if (!daCapNhat) {
+        incidentDao.insert(new HealthIncident(
+            null,
+            incident.severity(),
+            incident.detail(),
+            HealthIncident.TrangThai.RESOLVED_RESTORED,
+            backup.fileName(),
+            incident.detectedAt() != null ? incident.detectedAt() : now,
+            now,
+            nv.maNV()));
+      }
+    } catch (RuntimeException e) {
+      log.warn("Phục hồi thành công nhưng không ghi được trạng thái sự cố: {}", e.getMessage());
+    }
+    Map<String, Long> soDongMoi = null;
+    try {
+      HealthReport report = checker.kiemTra();
+      if (report.soDong() != null && !report.soDong().isEmpty()) {
+        soDongMoi = report.soDong();
+      }
+    } catch (RuntimeException e) {
+      log.warn("Không cập nhật được baseline sau phục hồi: {}", e.getMessage());
+    }
+    final Map<String, Long> baselineMoi = soDongMoi;
+    stateStore.capNhat(state -> {
+      HealthState sau = state.withStreak(Map.of()).withOpenIncident(null).withLastStatus("HEALTHY");
+      return baselineMoi != null ? sau.withBaseline(baselineMoi) : sau;
+    });
     AppState.set(AppState.State.NORMAL);
     return ketQua;
   }
@@ -162,8 +204,7 @@ public final class IncidentController {
         || report.trangThai() == HealthStatus.UNAVAILABLE) {
       throw new BackupException("Không thể bỏ qua khi dữ liệu chưa sẵn sàng");
     }
-    HealthState state = stateStore.doc();
-    stateStore.ghi(state
+    stateStore.capNhat(state -> state
         .withBaseline(report.soDong())
         .withStreak(Map.of())
         .withOpenIncident(null)
@@ -189,8 +230,7 @@ public final class IncidentController {
   public void deSau(HealthIncident incident) {
     yeuCauQuanLy();
     Objects.requireNonNull(incident, "incident");
-    HealthState state = stateStore.doc();
-    stateStore.ghi(state.withLastNotifiedAt(Instant.now()));
+    stateStore.capNhat(state -> state.withLastNotifiedAt(Instant.now()));
   }
 
   /**
@@ -201,7 +241,8 @@ public final class IncidentController {
    */
   private static NhanVien yeuCauQuanLy() {
     return CurrentSession.get()
-        .filter(nhanVien -> nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
+        .filter(nhanVien -> nhanVien.trangThaiHoatDong()
+            && nhanVien.loaiQuyen() == LoaiQuyen.NHAN_VIEN_QUAN_LY)
         .orElseThrow(() -> new SecurityException(LOI_QUYEN));
   }
 }

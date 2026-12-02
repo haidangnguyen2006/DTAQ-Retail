@@ -134,7 +134,7 @@ public class DataHealthChecker {
         for (String bang : bangCoMat) {
           demBang(connection, bang, timeout).ifPresent(so -> soDong.put(bang, so));
         }
-        String chiTiet = "Thiếu bảng cốt lõi: " + String.join(", ", bangThieu);
+        String chiTiet = "Thiếu dữ liệu bắt buộc của cửa hàng.";
         log.warn("Phát hiện thiếu bảng cốt lõi: {}", bangThieu);
         return new HealthReport(HealthStatus.CRITICAL, soDong, stateStore.doc().baseline(),
             Map.of(), bangThieu, chiTiet, null, thoiDiem);
@@ -150,7 +150,7 @@ public class DataHealthChecker {
 
       Map<String, Long> baseline = stateStore.doc().baseline();
       if (tong == 0L) {
-        String chiTiet = "Schema rỗng: tất cả bảng cốt lõi đều 0 dòng";
+        String chiTiet = "Kho dữ liệu cửa hàng đang trống.";
         log.warn(chiTiet);
         return new HealthReport(HealthStatus.CRITICAL, soDong, baseline, Map.of(), List.of(),
             chiTiet, null, thoiDiem);
@@ -186,7 +186,9 @@ public class DataHealthChecker {
       HealthStatus trangThai = phanLoaiSqlState(sqlState);
       String chiTiet = thongDiepLoi(e);
       log.warn("Không kiểm tra được sức khỏe dữ liệu (SQLState {}): {}", sqlState, chiTiet);
-      return new HealthReport(trangThai, Map.of(), Map.of(), Map.of(), List.of(), chiTiet,
+      String thongBao = trangThai == HealthStatus.CRITICAL
+          ? "Không tìm thấy dữ liệu cửa hàng." : "Không thể kết nối để kiểm tra dữ liệu cửa hàng.";
+      return new HealthReport(trangThai, Map.of(), Map.of(), Map.of(), List.of(), thongBao,
           sqlState, thoiDiem);
     }
   }
@@ -214,6 +216,11 @@ public class DataHealthChecker {
   private static String thongDiepLoi(SQLException e) {
     String thongDiep = e.getMessage();
     return thongDiep == null || thongDiep.isBlank() ? e.getClass().getSimpleName() : thongDiep;
+  }
+
+  /** SQLState PostgreSQL khi cơ sở dữ liệu đích không tồn tại. */
+  public static boolean laLoiMatCsdl(Throwable loi) {
+    return "3D000".equals(timSqlState(loi));
   }
 
   /**

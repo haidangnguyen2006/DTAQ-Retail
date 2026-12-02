@@ -4,6 +4,8 @@ import com.dtaq.retail.controller.BackupController;
 import com.dtaq.retail.entity.BackupRecord;
 import com.dtaq.retail.exception.BackupException;
 import com.dtaq.retail.notify.NotificationService;
+import com.dtaq.retail.ui.component.Pagination;
+import com.dtaq.retail.ui.component.PagedLoader;
 import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.ConfirmDialog;
 import com.dtaq.retail.ui.component.DataTable;
@@ -16,6 +18,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.FileSizeFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.time.Instant;
@@ -25,6 +28,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.ListSelectionModel;
@@ -56,6 +61,9 @@ public final class RestorePage implements Page {
   private final DtaqButton restoreBtn = DtaqButton.dangerSoft("Phục hồi");
   private final DefaultTableModel tableModel = DataTable.readOnlyModel(new String[] {
       "Tệp", "Thời điểm", "Kích thước", "Kiểm tra", "Trạng thái"});
+  private final Pagination trangPagination = new Pagination();
+  private final PagedLoader<BackupRecord> trang =
+      new PagedLoader<>(trangPagination, 20, "bản sao lưu", this::veTrang);
   private final DataTable dataTable = new DataTable(tableModel, 48);
   private final StatefulView tableState;
   private final List<BackupRecord> rows = new ArrayList<>();
@@ -79,7 +87,7 @@ public final class RestorePage implements Page {
 
     PageHeader header = new PageHeader(
         "Phục hồi dữ liệu",
-        "Chọn một bản sao lưu đã kiểm tra để phục hồi toàn bộ cơ sở dữ liệu theo FR016.");
+        null);
     checkBtn.setEnabled(false);
     restoreBtn.setEnabled(false);
     checkBtn.addActionListener(e -> kiemTraTep());
@@ -89,9 +97,14 @@ public final class RestorePage implements Page {
 
     view.add(new InfoCallout(InfoCallout.Kind.WARNING,
         "Phục hồi sẽ thay thế toàn bộ dữ liệu hiện tại bằng dữ liệu trong bản sao lưu. "
-            + "Dữ liệu sau mốc backup sẽ bị mất."), "growx, wrap");
+            + "Dữ liệu sau mốc sao lưu sẽ bị mất."), "growx, wrap");
 
     dataTable.setCodeColumn(0);
+    dataTable.setNumberColumn(2);
+    dataTable.setCustomRenderer(4, new com.dtaq.retail.ui.component.table.TableRenderers.PillRenderer(raw -> new com.dtaq.retail.ui.component.table.TableRenderers.PillRenderer.Pill(raw,
+        "Thành công".equals(raw) ? com.dtaq.retail.ui.component.StatusPill.Type.SUCCESS
+            : "Thất bại".equals(raw) ? com.dtaq.retail.ui.component.StatusPill.Type.DANGER
+            : com.dtaq.retail.ui.component.StatusPill.Type.NEUTRAL)));
     dataTable.setColumnWidths(260, 170, 110, 130, 120);
     dataTable.getTable().setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     dataTable.getTable().getSelectionModel().addListSelectionListener(e -> updateActions());
@@ -106,6 +119,7 @@ public final class RestorePage implements Page {
     Card listCard = Card.section(
         "Bản sao lưu khả dụng", "Chọn một dòng để kiểm tra hoặc phục hồi.", null);
     listCard.setBody(tableState);
+    listCard.add(trangPagination, "growx");
     view.add(listCard, "grow, push");
   }
 
@@ -148,6 +162,11 @@ public final class RestorePage implements Page {
   }
 
   private void renderDanhSach(List<BackupRecord> danhSach) {
+    trang.datDanhSach(danhSach == null ? List.of() : danhSach);
+  }
+
+  /** Vẽ một trang; {@link #rows} giữ đúng các dòng đang hiển thị. */
+  private void veTrang(List<BackupRecord> danhSach) {
     rows.clear();
     tableModel.setRowCount(0);
 
@@ -192,7 +211,7 @@ public final class RestorePage implements Page {
         busy = false;
         try {
           get();
-          capNhatKetQuaKiemTra(modelRow, "Hợp lệ");
+          capNhatKetQuaKiemTra(banGhi, "Hợp lệ");
           Toast.success(view, "Tệp hợp lệ");
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
@@ -201,7 +220,7 @@ public final class RestorePage implements Page {
           Throwable cause = e.getCause();
           log.warn("Không thể kiểm tra tệp sao lưu (exception={})",
               cause == null ? "none" : cause.getClass().getName());
-          capNhatKetQuaKiemTra(modelRow, "Không hợp lệ");
+          capNhatKetQuaKiemTra(banGhi, "Không hợp lệ");
           Toast.error(view, thongBaoLoi(cause, CHECK_ERROR));
         }
         updateActions();
@@ -260,9 +279,13 @@ public final class RestorePage implements Page {
     progress.setVisible(true);
   }
 
-  private void capNhatKetQuaKiemTra(int modelRow, String ketQua) {
-    if (modelRow >= 0 && modelRow < tableModel.getRowCount()) {
-      tableModel.setValueAt(ketQua, modelRow, 3);
+  private void capNhatKetQuaKiemTra(BackupRecord banGhi, String ketQua) {
+    // Danh sách có thể đã tải lại trong lúc kiểm tra: tìm lại dòng theo đường dẫn tệp.
+    for (int i = 0; i < rows.size() && i < tableModel.getRowCount(); i++) {
+      if (Objects.equals(rows.get(i).filePath(), banGhi.filePath())) {
+        tableModel.setValueAt(ketQua, i, 3);
+        return;
+      }
     }
   }
 
@@ -309,6 +332,15 @@ public final class RestorePage implements Page {
       case SUCCESS -> "Thành công";
       case FAILED -> "Thất bại";
     };
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshRestoreList", () -> {
+      if (!busy) {
+        taiDanhSach();
+      }
+    });
   }
 
   @Override

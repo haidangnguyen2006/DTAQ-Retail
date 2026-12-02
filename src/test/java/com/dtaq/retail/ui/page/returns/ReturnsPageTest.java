@@ -62,6 +62,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
+import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -228,17 +229,51 @@ class ReturnsPageTest {
   }
 
   @Test
-  @DisplayName("Ô nhập serial máy thay thế ẩn khi trả hàng và hiện khi chọn đổi máy")
-  void anOFNhapSerialMayThayTheKhiChonTraHang() throws Exception {
+  @DisplayName("Thông tin đổi/trả chỉ mở sau khi tra cứu và chọn máy, rồi khóa lại khi đổi mã hóa đơn")
+  void khoaThongTinDoiTraKhiChuaChonMay() throws Exception {
     JPanel serialPanel = (JPanel) truong(page, "serialPanel");
-    assertFalse(serialPanel.isVisible());
-
+    FormField tinhTrang = (FormField) truong(page, "tinhTrangField");
+    FormField hoaDon = (FormField) truong(page, "maHoaDonField");
     SegmentedControl hinhThuc = (SegmentedControl) truong(page, "hinhThuc");
-    SwingUtilities.invokeAndWait(() -> hinhThuc.select(1));
-    assertTrue(serialPanel.isVisible(), "Chọn Đổi máy phải hiện ô serial máy thay thế");
+    AbstractButton doiMay = (AbstractButton) hinhThuc.getComponent(1);
+    DtaqButton goiY = (DtaqButton) truong(page, "goiYMayButton");
 
-    SwingUtilities.invokeAndWait(() -> hinhThuc.select(0));
-    assertFalse(serialPanel.isVisible(), "Chọn Trả hàng phải ẩn ô serial máy thay thế");
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(tinhTrang.getInputComponent().isEnabled());
+      assertFalse(lyDo(page).getInputComponent().isEnabled());
+      assertFalse(doiMay.isEnabled());
+      doiMay.doClick();
+      assertFalse(serialPanel.isVisible());
+      assertFalse(serialField(page).getInputComponent().isEnabled());
+      assertFalse(goiY.isEnabled());
+      page.traCuuHoaDon(MA_HD);
+    });
+    choDieuKien(() -> mayState(page).getState() == StatefulView.State.CONTENT);
+
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(tinhTrang.getInputComponent().isEnabled());
+      page.chonMay(0);
+      assertTrue(tinhTrang.getInputComponent().isEnabled());
+      assertTrue(lyDo(page).getInputComponent().isEnabled());
+      assertTrue(doiMay.isEnabled());
+      assertFalse(serialPanel.isVisible());
+      doiMay.doClick();
+      assertTrue(serialPanel.isVisible());
+      assertTrue(serialField(page).getInputComponent().isEnabled());
+      assertTrue(goiY.isEnabled());
+      serialField(page).setText(SERIAL_MAY_RE);
+      lyDo(page).setText("Đổi mẫu");
+      hoaDon.setText("HD-2026-999999");
+      assertFalse(tinhTrang.getInputComponent().isEnabled());
+      assertFalse(lyDo(page).getInputComponent().isEnabled());
+      assertFalse(doiMay.isEnabled());
+      assertFalse(serialPanel.isVisible());
+      assertFalse(goiY.isEnabled());
+      assertFalse(hoanTatButton(page).isEnabled());
+      assertEquals("", lyDo(page).getText());
+      assertEquals("", serialField(page).getText());
+      assertEquals(0, mayModel(page).getRowCount());
+    });
   }
 
   @Test
@@ -303,8 +338,8 @@ class ReturnsPageTest {
     assertTrue(rowChenhLech.isVisible());
     assertEquals("Chênh lệch (không hoàn)",
         ((JLabel) rowChenhLech.getComponent(0)).getText());
-    assertEquals("-1.300.000 VNĐ", nhan(page, "chenhLechLabel").getText(),
-        "Chênh lệch âm phải giữ đúng dấu, không chuyển thành tiền hoàn");
+    assertEquals("1.300.000 VNĐ", nhan(page, "chenhLechLabel").getText());
+    assertEquals("Không chênh lệch", ReturnReceiptDialog.hienThiChenhLechDoi(BigDecimal.ZERO));
     assertFalse(canhBaoNguong(page).isVisible(),
         "Ngưỡng 3.000.000 chỉ áp cho phiếu trả");
     assertTrue(hoanTatButton(page).isEnabled());
@@ -334,7 +369,8 @@ class ReturnsPageTest {
 
     assertEquals("Xác nhận đổi hàng", ReturnsPage.tieuDeXacNhan(true, doiMay));
     String noiDungDoi = ReturnsPage.noiDungXacNhan(true, doiMay);
-    assertTrue(noiDungDoi.contains("không hoàn"));
+    assertTrue(noiDungDoi.contains("1.300.000 VNĐ"));
+    assertFalse(noiDungDoi.contains("-1.300.000 VNĐ"));
     assertTrue(noiDungDoi.contains("không được hoàn lại"));
     assertFalse(noiDungDoi.contains("thu thêm"),
         "D17 không còn nhánh thu thêm tiền");

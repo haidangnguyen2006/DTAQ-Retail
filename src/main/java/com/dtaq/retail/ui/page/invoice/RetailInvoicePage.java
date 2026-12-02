@@ -8,12 +8,14 @@ import com.dtaq.retail.entity.NhanVien;
 import com.dtaq.retail.entity.SanPham;
 import com.dtaq.retail.exception.DataAccessException;
 import com.dtaq.retail.ui.component.Card;
+import com.dtaq.retail.ui.component.ConfirmDialog;
 import com.dtaq.retail.ui.component.DataTable;
 import com.dtaq.retail.ui.component.DtaqButton;
 import com.dtaq.retail.ui.component.FormField;
 import com.dtaq.retail.ui.component.InfoCallout;
 import com.dtaq.retail.ui.component.PageHeader;
 import com.dtaq.retail.ui.component.ShortcutBar;
+import com.dtaq.retail.util.TienUtil;
 import com.dtaq.retail.ui.component.StatefulView;
 import com.dtaq.retail.ui.component.StatusPill;
 import com.dtaq.retail.ui.component.Tile;
@@ -26,6 +28,7 @@ import com.dtaq.retail.ui.format.PhoneFormat;
 import com.dtaq.retail.ui.page.customer.KhachHangPicker;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
 import com.dtaq.retail.ui.theme.DtaqIcons;
@@ -87,7 +90,7 @@ public class RetailInvoicePage implements Page {
       String maDongSP, String tenDongSP, int soLuong, long donGiaTruocThue,
       String thueSuat, long thanhTienSauThue, int tonKho) {}
 
-  private static final String NOT_CONNECTED_TIP = "Chức năng đang được kết nối dữ liệu";
+  private static final String NOT_CONNECTED_TIP = "Tính năng tạm thời chưa khả dụng";
   private static final String DRAFT_PILL_TEXT = "Hóa đơn mới · Bản nháp";
   private static final String PAY_TEXT = "Thanh toán bằng tiền mặt";
   private static final String PAID_TEXT = "Đã thu đủ tiền mặt";
@@ -104,7 +107,7 @@ public class RetailInvoicePage implements Page {
 
   private final FormField phoneLookupField =
       FormField.text("Tìm khách hàng theo số điện thoại", "Nhập số điện thoại khách hàng", "phone");
-  private final DtaqButton lookupCustomerBtn = DtaqButton.secondary("Tìm khách hàng");
+  private final DtaqButton lookupCustomerBtn = DtaqButton.secondary("Tìm khách hàng", "user-round-search");
   private final JPanel customerLookupStatusPanel = new JPanel(new MigLayout("insets 0, gapx 8", "[][]", "[center]"));
 
   private final FormField productSearchField = FormField.search("Tìm sản phẩm", "Nhập mã hoặc tên sản phẩm");
@@ -125,9 +128,14 @@ public class RetailInvoicePage implements Page {
   private final JLabel totalAmountLabel = new JLabel("0");
   private final FormField cashField = FormField.money("Tiền khách đưa (VNĐ)", "0");
   private final JLabel changeLabel = new JLabel("0 VNĐ");
+  private final JPanel cashSuggestionPanel = new JPanel(
+      new MigLayout(
+          "insets 0, gapy 4, wrap 3", "[grow,fill]6[grow,fill]6[grow,fill]", "[]"));
+  private long suggestionTotal = Long.MIN_VALUE;
   private final DtaqButton payButton = DtaqButton.primary(PAY_TEXT);
-  private final DtaqButton saveDraftBtn = DtaqButton.secondary("Lưu hóa đơn tạm");
-  private final DtaqButton openDraftBtn = DtaqButton.secondary("Mở hóa đơn tạm");
+  private final DtaqButton saveDraftBtn = DtaqButton.secondary("Lưu hóa đơn tạm", "save");
+  private final DtaqButton openDraftBtn = DtaqButton.secondary("Mở hóa đơn tạm", "folder");
+  private final DtaqButton cancelInvoiceBtn = DtaqButton.dangerSoft("Hủy hóa đơn");
   private final JLabel conditionLabel = new JLabel();
 
   private CustomerInfo currentCustomer;
@@ -163,7 +171,7 @@ public class RetailInvoicePage implements Page {
         "[]" + DtaqSpacing.SECTION_GAP + "[grow]"));
     view.setBackground(DtaqColors.BG_APP);
 
-    header = new PageHeader("Lập hóa đơn bán lẻ", headerMeta());
+    header = new PageHeader("Lập hóa đơn bán lẻ", null);
     header.setTrailing(invoiceStatusPill);
     view.add(header, "growx, wrap");
 
@@ -199,15 +207,32 @@ public class RetailInvoicePage implements Page {
 
     setOnCustomerLookup(sdt -> this.khachHangPicker.chon(view, sdt).ifPresent(this::hienThiKhach));
     setOnProductSearch(this::timDong);
-    setOnAddToCart(r -> apDungKetQua(banHangController.themDong(r.maDongSP(), 1)));
-    setOnChangeQuantity((ma, sl) -> apDungKetQua(banHangController.datSoLuong(ma, sl)));
-    setOnRemoveFromCart(c -> apDungHoaDon(banHangController.boDong(c.maDongSP())));
+    setOnAddToCart(r -> thaoTacGio(
+        () -> apDungKetQua(banHangController.themDong(r.maDongSP(), 1))));
+    setOnChangeQuantity((ma, sl) -> thaoTacGio(
+        () -> apDungKetQua(banHangController.datSoLuong(ma, sl))));
+    setOnRemoveFromCart(c -> thaoTacGio(
+        () -> apDungHoaDon(banHangController.boDong(c.maDongSP()))));
     setOnNewInvoice(banHangController::xoaGio);
     setOnProcessPayment(this::xuLyThanhToan);
     refreshView();
   }
 
   // ---------------------------------------------------------------- xử lý qua controller
+
+  /** Mất kết nối CSDL khi thao tác giỏ không được làm văng ngoại lệ trên EDT. */
+  private void thaoTacGio(Runnable thaoTac) {
+    try {
+      thaoTac.run();
+    } catch (SecurityException e) {
+      Toast.error(view, "Bạn không có quyền thực hiện thao tác này");
+    } catch (DataAccessException e) {
+      log.error("Không thể cập nhật giỏ hàng", e);
+      Toast.error(view, "Không thể cập nhật giỏ hàng. Vui lòng thử lại.");
+    } catch (IllegalArgumentException e) {
+      Toast.error(view, e.getMessage());
+    }
+  }
 
   private void hienThiKhach(KhachHang khachHang) {
     setCustomer(new CustomerInfo(
@@ -231,7 +256,8 @@ public class RetailInvoicePage implements Page {
           List<ProductResult> ketQua = get().stream()
               .map(dong -> new ProductResult(
                   dong.maDongSP(), dong.tenDongSP(), dong.tonKho(),
-                  dinhDangThue(dong.thueSuat()), dong.donGiaTruocThue().longValueExact()))
+                  dinhDangThue(dong.thueSuat()),
+                  TienUtil.lamTron(dong.donGiaTruocThue()).longValueExact()))
               .toList();
           renderSearchResults(ketQua);
         } catch (Exception e) {
@@ -256,7 +282,7 @@ public class RetailInvoicePage implements Page {
             dong.maDongSP(),
             dong.tenDongSP(),
             dong.soLuong(),
-            dong.donGiaTruocThue().longValueExact(),
+            TienUtil.lamTron(dong.donGiaTruocThue()).longValueExact(),
             dinhDangThue(dong.thueSuat()),
             dong.thanhTienSauThue().longValueExact(),
             dong.tonKho()))
@@ -315,17 +341,37 @@ public class RetailInvoicePage implements Page {
       if (maDaChon.isEmpty()) {
         return;
       }
-      BanHangController.KetQuaKhoiPhuc kq = banHangController.khoiPhucBanTam(maDaChon.get());
+      String maTam = maDaChon.get();
+      if (currentCustomer != null || !cartItems.isEmpty()) {
+        ConfirmDialog.confirm(view, "Mở hóa đơn tạm",
+            "Hóa đơn đang lập có dữ liệu chưa lưu. Bạn có muốn thay bằng hóa đơn tạm đã chọn?",
+            "Mở hóa đơn tạm", () -> apDungBanTam(maTam));
+      } else {
+        apDungBanTam(maTam);
+      }
+    } catch (RuntimeException e) {
+      Toast.error(view, "Không thể mở danh sách hóa đơn tạm");
+    }
+  }
+
+  private void apDungBanTam(String maTam) {
+    try {
+      BanHangController.KetQuaKhoiPhuc kq =
+          banHangController.khoiPhucBanTam(maTam, nhanVien.maNV());
       HoaDonTam banTam = kq.banTam();
+      cashField.setText("");
       setCustomer(banTam.maKH() == null
           ? null
           : new CustomerInfo(banTam.maKH(), banTam.tenKhachHang(), banTam.sdtKhachHang(), null));
       apDungHoaDon(kq.hoaDon());
       if (!kq.dongDaDieuChinh().isEmpty()) {
-        Toast.error(view, "Đã điều chỉnh/bỏ dòng: "
-            + String.join(", ", kq.dongDaDieuChinh()));
+        Toast.show(view, "Tồn kho đã thay đổi, đã giảm số lượng hoặc bỏ dòng: "
+            + String.join(", ", kq.dongDaDieuChinh()), Toast.Kind.INFO);
       }
+    } catch (IllegalArgumentException e) {
+      Toast.error(view, "Hóa đơn tạm đã thay đổi hoặc không còn tồn tại. Vui lòng mở lại danh sách");
     } catch (RuntimeException e) {
+      log.warn("Không thể mở hóa đơn tạm", e);
       Toast.error(view, "Không thể mở hóa đơn tạm");
     }
   }
@@ -353,7 +399,8 @@ public class RetailInvoicePage implements Page {
   }
 
   private Card buildCustomerLookupCard() {
-    Card card = new Card(DtaqSpacing.CARD_PADDING_COMPACT, 12);
+    // Không thêm khoảng cách: FormField đã chừa dòng thông báo ngay dưới ô nhập.
+    Card card = new Card(DtaqSpacing.CARD_PADDING_COMPACT, 0);
     JPanel searchRow = new JPanel(new MigLayout("fillx, insets 0", "[grow]12[]", "[bottom]"));
     searchRow.setOpaque(false);
 
@@ -362,7 +409,8 @@ public class RetailInvoicePage implements Page {
     searchRow.add(phoneLookupField, "growx");
 
     lookupCustomerBtn.addActionListener(e -> triggerCustomerLookup());
-    searchRow.add(lookupCustomerBtn);
+    // Căn nút với ô nhập: FormField chừa 20px (khoảng cách + dòng thông báo) dưới ô nhập.
+    searchRow.add(lookupCustomerBtn, "gapbottom " + DtaqSpacing.FIELD_MESSAGE_H);
     searchRow.addComponentListener(new java.awt.event.ComponentAdapter() {
       @Override
       public void componentResized(java.awt.event.ComponentEvent e) {
@@ -371,7 +419,7 @@ public class RetailInvoicePage implements Page {
         layout.setColumnConstraints(narrow ? "[0:pref,grow]" : "[0:pref,grow]12[]");
         layout.setComponentConstraints(phoneLookupField, "cell 0 0, growx");
         layout.setComponentConstraints(lookupCustomerBtn, narrow
-            ? "cell 0 1, align right, gaptop 8" : "cell 1 0, aligny bottom");
+            ? "cell 0 1, align right, gaptop 8" : "cell 1 0, aligny bottom, gapbottom " + DtaqSpacing.FIELD_MESSAGE_H);
         searchRow.revalidate();
       }
     });
@@ -390,17 +438,17 @@ public class RetailInvoicePage implements Page {
     input.getDocument().addDocumentListener(new DocumentListener() {
       @Override
       public void insertUpdate(DocumentEvent e) {
-        timKiemTre.restart();
+        doiTuKhoaSanPham();
       }
 
       @Override
       public void removeUpdate(DocumentEvent e) {
-        timKiemTre.restart();
+        doiTuKhoaSanPham();
       }
 
       @Override
       public void changedUpdate(DocumentEvent e) {
-        timKiemTre.restart();
+        doiTuKhoaSanPham();
       }
     });
     bindKey(input, KeyEvent.VK_DOWN, "dtaq.nextResult", () -> moveSelection(1));
@@ -419,7 +467,14 @@ public class RetailInvoicePage implements Page {
     Card card = new Card(DtaqSpacing.CARD_PADDING_COMPACT, 14);
     cartSubtitleLabel.setFont(DtaqFonts.CAPTION);
     cartSubtitleLabel.setForeground(DtaqColors.TEXT_MUTED);
-    card.add(Card.buildHeader("Giỏ hàng", null, cartSubtitleLabel), "growx, wrap");
+    JPanel actions = new JPanel(new MigLayout("insets 0, gapx 8", "[][]", "[]"));
+    actions.setOpaque(false);
+    actions.add(cartSubtitleLabel);
+    actions.add(cancelInvoiceBtn);
+    cancelInvoiceBtn.addActionListener(e -> ConfirmDialog.confirm(view, "Hủy hóa đơn đang lập",
+        "Thông tin khách hàng và giỏ hàng của hóa đơn đang lập sẽ bị xóa.",
+        "Hủy hóa đơn", this::resetForNewInvoice));
+    card.add(Card.buildHeader("Giỏ hàng", null, actions), "growx, wrap");
     card.setBody(cartState);
     return card;
   }
@@ -450,6 +505,8 @@ public class RetailInvoicePage implements Page {
     rightCol.setOpaque(false);
 
     Card customerInfoCard = new Card(12, 8);
+    // Lề ngang bằng thẻ cột trái; lề dọc giữ gọn để nút thanh toán luôn thấy ở màn thấp.
+    ((MigLayout) customerInfoCard.getLayout()).setLayoutConstraints("fillx, insets 12 16 12 16, hidemode 3");
     customerInfoCard.add(Card.buildHeader("Thông tin khách hàng", null, null), "growx, wrap");
     customerInfoContent.setOpaque(false);
     customerInfoCard.add(customerInfoContent, "growx");
@@ -459,11 +516,15 @@ public class RetailInvoicePage implements Page {
   }
 
   private Card buildPaymentCard() {
+    // Lề ngang bằng thẻ cột trái; lề dọc giữ gọn để nút thanh toán luôn thấy ở màn thấp.
     Card card = new Card(12, 8);
+    ((MigLayout) card.getLayout()).setLayoutConstraints("fillx, insets 12 16 12 16, hidemode 3");
     card.add(Card.buildHeader("Thanh toán", null, null), "growx, wrap");
 
+    cashSuggestionPanel.setOpaque(false);
+
     JPanel totalsPanel = new JPanel(new MigLayout(
-        "fillx, insets 0, gapy 6", "[grow][]", "[]"));
+        "fillx, insets 0, gapy 6, hidemode 3", "[grow][]", "[]"));
     totalsPanel.setOpaque(false);
 
     addAmountRow(totalsPanel, "Tổng trước thuế:", subtotalLabel);
@@ -507,10 +568,12 @@ public class RetailInvoicePage implements Page {
     });
     cashField.getTextField().addActionListener(e -> executePayment());
     totalsPanel.add(cashField, "growx, span, wrap");
+    totalsPanel.add(cashSuggestionPanel, "growx, span, wrap");
 
     addAmountRow(totalsPanel, "Tiền trả lại khách:", changeLabel);
 
     saveDraftBtn.setEnabled(false);
+    saveDraftBtn.setToolTipText("Lưu hóa đơn tạm (Ctrl+S)");
     saveDraftBtn.addActionListener(e -> luuBanTam());
     totalsPanel.add(saveDraftBtn, "growx, span, split 2");
     openDraftBtn.setEnabled(false);
@@ -637,9 +700,11 @@ public class RetailInvoicePage implements Page {
     paymentError = null;
     phoneLookupField.setText("");
     productSearchField.setText("");
+    // setText("") bắn removeUpdate làm khởi động lại timKiemTre; dừng lại và vô hiệu kết quả cũ.
+    timKiemTre.stop();
+    lanTimKiem++;
     cashField.setText("");
     productResultsPanel.setVisible(false);
-    header.setSubtitle(headerMeta());
     refreshView();
     if (onNewInvoice != null) {
       onNewInvoice.run();
@@ -698,6 +763,11 @@ public class RetailInvoicePage implements Page {
     }
   }
 
+  private void doiTuKhoaSanPham() {
+    hideResults();
+    timKiemTre.restart();
+  }
+
   private void triggerProductSearch() {
     if (onProductSearch != null && !isLocked()) {
       onProductSearch.accept(productSearchField.getText().trim());
@@ -708,6 +778,7 @@ public class RetailInvoicePage implements Page {
     if (resultsVisible && selectedResultIndex >= 0 && selectedResultIndex < searchResults.size()) {
       addResultToCart(searchResults.get(selectedResultIndex));
     } else {
+      timKiemTre.stop();
       triggerProductSearch();
     }
   }
@@ -721,6 +792,8 @@ public class RetailInvoicePage implements Page {
   }
 
   private void hideResults() {
+    lanTimKiem++;
+    timKiemTre.stop();
     resultsVisible = false;
     selectedResultIndex = -1;
     productResultsPanel.setVisible(false);
@@ -784,11 +857,17 @@ public class RetailInvoicePage implements Page {
       showPaymentError("Vui lòng chọn khách hàng trước khi thanh toán");
       return;
     }
+    long tongDangHienThi = totals.tongThanhToan();
     showProcessing();
     new SwingWorker<BanHangController.KetQuaThanhToan, Void>() {
       @Override
       protected BanHangController.KetQuaThanhToan doInBackground() {
-        return banHangController.thanhToan(nhanVien, khachHang, tienKhachDua);
+        // Tệp hóa đơn tạm chỉ lưu mã, tên và SĐT. Dùng mã để đọc địa chỉ từ hồ sơ
+        // chính thức, kể cả khi số điện thoại đã thay đổi hoặc có dữ liệu cũ bị trùng.
+        KhachHang hoSo = khachHang.diaChi() == null
+            ? khachHangPicker.timTheoMa(khachHang.maKH()).orElse(khachHang)
+            : khachHang;
+        return banHangController.thanhToan(nhanVien, hoSo, tienKhachDua, tongDangHienThi);
       }
 
       @Override
@@ -798,6 +877,13 @@ public class RetailInvoicePage implements Page {
           if (kq.thanhCong()) {
             showPaid(taoDuLieuHoaDon(kq));
           } else {
+            // Vẽ lại giỏ theo giá hiện hành: lỗi có thể do giá hoặc tồn kho vừa thay đổi.
+            try {
+              apDungHoaDon(banHangController.hoaDonHienTai());
+            } catch (RuntimeException khongTaiLaiDuoc) {
+              log.warn("Không vẽ lại được giỏ hàng sau khi thanh toán thất bại (exception={})",
+                  khongTaiLaiDuoc.getClass().getName());
+            }
             showPaymentError(kq.thongBao());
           }
         } catch (InterruptedException e) {
@@ -840,7 +926,7 @@ public class RetailInvoicePage implements Page {
           dinhDangThue(chiTiet.thueSuatTaiLucBan()),
           chiTiet.tienSauKhuyenMai().add(chiTiet.tienThue()).longValueExact()));
     }
-    CustomerInfo khachHang = currentCustomer;
+    KhachHang khachHang = kq.chiTiet().getFirst().hoaDon().khachHang();
     return new InvoiceReceiptDialog.ReceiptData(
         "DTAQ Retail",
         null,
@@ -849,7 +935,7 @@ public class RetailInvoicePage implements Page {
         LocalDateTime.now(),
         khachHang == null ? null : khachHang.hoTen(),
         khachHang == null ? null : khachHang.maKH(),
-        khachHang == null ? null : khachHang.sdt(),
+        khachHang == null ? null : khachHang.soDienThoai(),
         khachHang == null ? null : khachHang.diaChi(),
         nhanVien.hoTen(),
         items,
@@ -868,10 +954,6 @@ public class RetailInvoicePage implements Page {
   private Frame ownerFrame() {
     java.awt.Window window = SwingUtilities.getWindowAncestor(view);
     return window instanceof Frame frame ? frame : null;
-  }
-
-  private String headerMeta() {
-    return "Nhân viên: " + nhanVien.hoTen() + " · " + DateFormats.formatDateTime(LocalDateTime.now());
   }
 
   // ---------------------------------------------------------------- render
@@ -930,11 +1012,17 @@ public class RetailInvoicePage implements Page {
     productSearchField.getInputComponent().setEnabled(canSearch && !locked);
     productSearchField.getInputComponent().setToolTipText(canSearch ? null : NOT_CONNECTED_TIP);
 
-    cashField.getInputComponent().setEnabled(!locked && !cartItems.isEmpty());
+    boolean cashEnabled = !locked && !cartItems.isEmpty();
+    cashField.getInputComponent().setEnabled(cashEnabled);
+    for (java.awt.Component chip : cashSuggestionPanel.getComponents()) {
+      chip.setEnabled(cashEnabled);
+    }
 
     boolean canDraft = banHangController != null && !locked;
+    boolean coDuLieuDangLap = currentCustomer != null || !cartItems.isEmpty();
     saveDraftBtn.setEnabled(canDraft);
     openDraftBtn.setEnabled(canDraft);
+    cancelInvoiceBtn.setEnabled(canDraft && coDuLieuDangLap);
   }
 
   private void updateLookupStatus() {
@@ -1016,6 +1104,7 @@ public class RetailInvoicePage implements Page {
 
   private void updatePayment() {
     long total = totals.tongThanhToan();
+    updateCashSuggestions(total);
     subtotalLabel.setText(MoneyFormat.formatVnd(totals.tongTruocThue()));
     giamGiaLabel.setText(MoneyFormat.formatVnd(totals.tongGiamGia()));
     taxLabel.setText(MoneyFormat.formatVnd(totals.tongThue()));
@@ -1063,6 +1152,51 @@ public class RetailInvoicePage implements Page {
     }
     conditionLabel.setText(wrap(message));
     conditionLabel.setForeground(color);
+  }
+
+  /** Dựng lại hàng chip gợi ý tiền khách đưa; bỏ qua khi tổng thanh toán chưa đổi. */
+  private void updateCashSuggestions(long total) {
+    if (total == suggestionTotal) {
+      return;
+    }
+    suggestionTotal = total;
+    cashSuggestionPanel.removeAll();
+
+    List<Long> amounts = CashSuggestions.forTotal(total);
+    if (amounts.isEmpty()) {
+      cashSuggestionPanel.setVisible(false);
+      cashSuggestionPanel.revalidate();
+      cashSuggestionPanel.repaint();
+      return;
+    }
+
+    JLabel caption = new JLabel("Gợi ý nhanh:");
+    caption.setFont(DtaqFonts.HINT);
+    caption.setForeground(DtaqColors.TEXT_SUBTLE);
+    cashSuggestionPanel.add(caption, "span 3, wrap");
+
+    for (long amount : amounts) {
+      DtaqButton chip = DtaqButton.secondarySmall(MoneyFormat.format(amount));
+      chip.setToolTipText("Phân rã: " + CashSuggestions.describe(amount));
+      chip.addActionListener(e -> applyCashSuggestion(amount));
+      cashSuggestionPanel.add(chip, "growx, h 30!");
+    }
+
+    cashSuggestionPanel.setVisible(true);
+    cashSuggestionPanel.revalidate();
+    cashSuggestionPanel.repaint();
+  }
+
+  /**
+   * Điền số tiền gợi ý vào ô tiền khách đưa. Không gọi lại phần tính toán thanh toán vì
+   * {@code DocumentListener} của ô nhập đã tự cập nhật tiền thừa và trạng thái nút thanh toán.
+   */
+  private void applyCashSuggestion(long amount) {
+    if (isLocked() || cartItems.isEmpty()) {
+      return;
+    }
+    cashField.setText(Long.toString(amount));
+    cashField.getTextField().requestFocusInWindow();
   }
 
   private void renderResultRows() {
@@ -1137,7 +1271,7 @@ public class RetailInvoicePage implements Page {
     row.add(info, "growx");
 
     JLabel price = new JLabel(MoneyFormat.format(res.donGia()));
-    price.setFont(DtaqFonts.BUTTON);
+    price.setFont(DtaqFonts.MONEY_TABLE);
     row.add(price, "align right");
 
     DtaqButton addBtn = selected ? DtaqButton.primarySmall("Thêm") : DtaqButton.secondarySmall("Thêm");
@@ -1155,31 +1289,25 @@ public class RetailInvoicePage implements Page {
 
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
-    register(inputMap, actionMap, KeyEvent.VK_F2, "focusPhone",
-        () -> phoneLookupField.getTextField().requestFocusInWindow());
-    register(inputMap, actionMap, KeyEvent.VK_F3, "focusProduct",
-        () -> productSearchField.getTextField().requestFocusInWindow());
-    register(inputMap, actionMap, KeyEvent.VK_F8, "payInvoice", this::executePayment);
-  }
-
-  private static void register(InputMap inputMap, ActionMap actionMap, int keyCode, String name, Runnable action) {
-    inputMap.put(KeyStroke.getKeyStroke(keyCode, 0), name);
-    actionMap.put(name, new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        action.run();
+    Shortcuts.bindSearch(inputMap, actionMap, phoneLookupField.getTextField());
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.SEARCH_SECONDARY, "focusProduct", () -> {
+      JTextField field = productSearchField.getTextField();
+      if (field.isShowing() && field.isEnabled()) {
+        field.requestFocusInWindow();
+        field.selectAll();
       }
     });
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.SAVE, "saveDraft", saveDraftBtn);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.COMPLETE, "payInvoice", payButton);
   }
 
   @Override
   public void onShow() {
-    header.setSubtitle(headerMeta());
   }
 
   @Override
   public void onHide() {
-    timKiemTre.stop();
+    hideResults();
   }
 
   @Override

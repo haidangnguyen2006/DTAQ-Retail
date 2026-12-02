@@ -2,6 +2,9 @@ package com.dtaq.retail.ui.page.report;
 
 import com.dtaq.retail.controller.ThongKeSanPhamController;
 import com.dtaq.retail.dao.ThongKeSanPhamDao;
+import com.dtaq.retail.ui.component.ExcelFileChoosers;
+import com.dtaq.retail.ui.component.Pagination;
+import com.dtaq.retail.ui.component.PagedLoader;
 import com.dtaq.retail.ui.component.BarChartPanel;
 import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.ConfirmDialog;
@@ -9,20 +12,23 @@ import com.dtaq.retail.ui.component.DataTable;
 import com.dtaq.retail.ui.component.DonutChartPanel;
 import com.dtaq.retail.ui.component.DtaqButton;
 import com.dtaq.retail.ui.component.KpiCard;
+import com.dtaq.retail.ui.component.InfoCallout;
 import com.dtaq.retail.ui.component.KyBaoCaoFilter;
 import com.dtaq.retail.ui.component.ModalDialog;
 import com.dtaq.retail.ui.component.PageHeader;
 import com.dtaq.retail.ui.component.StatefulView;
+import com.dtaq.retail.ui.component.StatusPill;
+import com.dtaq.retail.ui.component.table.TableRenderers;
 import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import com.dtaq.retail.util.DateRange;
 import com.dtaq.retail.util.TienUtil;
-import java.awt.Color;
 import java.awt.Component;
 import java.awt.Frame;
 import java.io.File;
@@ -32,16 +38,15 @@ import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTable;
-import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
-import javax.swing.filechooser.FileNameExtensionFilter;
-import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import net.miginfocom.swing.MigLayout;
 
@@ -57,19 +62,38 @@ public final class SalesByProductPage implements Page {
 
   private final JPanel view;
   private final ThongKeSanPhamController controller;
-  private final KpiCard kpiUnits = new KpiCard("Tổng số lượng bán", "—", "Đã trừ hàng trả");
-  private final KpiCard kpiRevenue = new KpiCard("Doanh số sau điều chỉnh", "—", "Tổng tiền trước thuế");
-  private final KpiCard kpiReturned = new KpiCard("Tổng số lượng trả", "—", "Hàng hoàn tất");
+  private final KpiCard kpiUnits = new KpiCard("Số lượng bán ròng", "—", "Đã trừ hàng trả").withIcon("shopping-cart", com.dtaq.retail.ui.theme.DtaqColors.CHART_1);
+  private final KpiCard kpiRevenue = new KpiCard("Doanh số sau điều chỉnh", "—", "Tổng tiền trước thuế").withIcon("banknote", com.dtaq.retail.ui.theme.DtaqColors.CHART_3);
+  private final KpiCard kpiReturned = new KpiCard("Tổng số lượng trả", "—", "Hàng hoàn tất").withIcon("corner-down-left", com.dtaq.retail.ui.theme.DtaqColors.CHART_2);
   private final DtaqButton exportBtn = DtaqButton.secondary("Xuất Excel", "download");
-  private final DefaultTableModel tableModel = DataTable.readOnlyModel(new String[] {
+  private final DefaultTableModel tableModel = new DefaultTableModel(new String[] {
       "Mã dòng SP", "Tên dòng sản phẩm", "Danh mục", "SL bán",
-      "Tiền trước thuế", "SL trả", "Doanh số sau điều chỉnh", "Khuyến nghị nhập kho"});
+      "Tiền trước thuế", "SL trả", "Doanh số sau điều chỉnh", "Khuyến nghị nhập kho"}, 0) {
+    @Override
+    public boolean isCellEditable(int row, int column) {
+      return false;
+    }
+
+    @Override
+    public Class<?> getColumnClass(int column) {
+      return switch (column) {
+        case 3, 5 -> Long.class;
+        case 4, 6 -> BigDecimal.class;
+        default -> String.class;
+      };
+    }
+  };
+  private final Pagination trangPagination = new Pagination();
+  private final PagedLoader<ThongKeSanPhamDao.DongThongKe> trang =
+      new PagedLoader<>(trangPagination, 20, "dòng sản phẩm", this::veTrang);
   private final DataTable dataTable = new DataTable(tableModel, 52);
   private final StatefulView tableState;
   private final KyBaoCaoFilter filter = new KyBaoCaoFilter();
   private final JLabel focusLabel = new JLabel();
   private final BarChartPanel salesChart = new BarChartPanel();
   private final DonutChartPanel revenueMixChart = new DonutChartPanel();
+  private final JPanel insightList = new JPanel(new MigLayout("fillx, insets 0, wrap 1", "[grow,fill]", "[]8[]"));
+  private int reportRequest;
   private List<ThongKeSanPhamDao.DongThongKe> rows = List.of();
   private DateRange currentRange = new DateRange(DEFAULT_FROM_DATE, DEFAULT_TO_DATE);
   private String selectedProductCode = DEFAULT_PRODUCT_CODE;
@@ -79,11 +103,10 @@ public final class SalesByProductPage implements Page {
     view = new JPanel(new MigLayout(
         "fill, insets " + DtaqSpacing.PAGE_PADDING,
         "[grow]",
-        "[]" + DtaqSpacing.SECTION_GAP + "[]" + DtaqSpacing.SECTION_GAP + "[]" + DtaqSpacing.SECTION_GAP + "[grow]"));
+        "[]" + DtaqSpacing.SECTION_GAP + "[]" + DtaqSpacing.SECTION_GAP + "[]" + DtaqSpacing.SECTION_GAP + "[]" + DtaqSpacing.SECTION_GAP + "[grow]"));
     view.setBackground(DtaqColors.BG_APP);
 
-    PageHeader header = new PageHeader(REPORT_TITLE,
-        "Doanh số các dòng sản phẩm trong kỳ được tổng hợp từ hóa đơn đã thanh toán và phiếu trả hoàn tất.");
+    PageHeader header = new PageHeader(REPORT_TITLE, null);
     header.setTrailing(exportBtn);
     view.add(header, "growx, wrap");
 
@@ -99,6 +122,11 @@ public final class SalesByProductPage implements Page {
     view.add(kpiRow, "growx, wrap");
 
     view.add(buildAnalyticsPanel(), "growx, wrap");
+    insightList.setOpaque(false);
+    Card insightCard = Card.section("Nhận xét nhanh",
+        "Toàn bộ dòng sản phẩm trong kỳ. Tồn kho là số hiện tại.", null);
+    insightCard.setBody(insightList);
+    view.add(insightCard, "growx, wrap");
 
     dataTable.setCodeColumn(0);
     dataTable.setNumberColumn(3);
@@ -121,7 +149,7 @@ public final class SalesByProductPage implements Page {
       String maDongSP = String.valueOf(tableModel.getValueAt(modelRow, 0));
       if (selectedProductCode == null || !selectedProductCode.equals(maDongSP)) {
         selectedProductCode = maDongSP;
-        renderRows();
+        renderFocus();
       }
     });
 
@@ -129,13 +157,14 @@ public final class SalesByProductPage implements Page {
     Card contentCard = Card.standard();
     contentCard.add(buildFilterBar(), "growx, wrap");
     contentCard.setBody(tableState);
+    contentCard.add(trangPagination, "growx");
     view.add(contentCard, "grow, push");
 
     filter.setDateRange(DEFAULT_FROM_DATE, DEFAULT_TO_DATE);
     filter.setOnApply(range -> loadReport(range, null));
+    exportBtn.setShortcutKey("Ctrl+E");
     exportBtn.addActionListener(e -> exportReport());
     loadReport(new DateRange(DEFAULT_FROM_DATE, DEFAULT_TO_DATE), null);
-    tableState.showEmpty("chart-no-axes-combined", EMPTY_TITLE, EMPTY_HINT);
   }
 
   private JPanel buildFilterBar() {
@@ -167,11 +196,20 @@ public final class SalesByProductPage implements Page {
     if (controller == null) {
       return;
     }
-    this.currentRange = ky;
+    int request = ++reportRequest;
     if (maDongSP != null && !maDongSP.isBlank()) {
       this.selectedProductCode = maDongSP;
     }
     exportBtn.setEnabled(false);
+    rows = List.of();
+    trang.datDanhSach(List.of());
+    kpiUnits.setValue("—");
+    kpiRevenue.setValue("—");
+    kpiReturned.setValue("—");
+    salesChart.setData(List.of());
+    revenueMixChart.setData(List.of());
+    focusLabel.setText("");
+    renderInsights(List.of("Đang tổng hợp nhận xét…"));
     tableState.showLoading();
     new SwingWorker<ThongKeSanPhamController.KetQua<ThongKeSanPhamController.BaoCao>, Void>() {
       @Override
@@ -181,23 +219,45 @@ public final class SalesByProductPage implements Page {
 
       @Override
       protected void done() {
+        if (request != reportRequest) return;
         try {
           ThongKeSanPhamController.KetQua<ThongKeSanPhamController.BaoCao> result = get();
           if (!result.thanhCong()) {
+            renderInsights(List.of("Không thể tổng hợp nhận xét khi tải báo cáo thất bại."));
             tableState.showError(result.thongBao());
             return;
           }
           rows = result.duLieu().chiTiet();
+          currentRange = ky;
           renderRows();
         } catch (Exception e) {
+          renderInsights(List.of("Không thể tổng hợp nhận xét khi tải báo cáo thất bại."));
           tableState.showError("Không thể tải báo cáo doanh số theo sản phẩm.");
         }
       }
     }.execute();
   }
 
-  private void renderRows() {
+  /** Vẽ một trang của bảng thống kê (đã sắp theo doanh số giảm dần). */
+  private void veTrang(List<ThongKeSanPhamDao.DongThongKe> dong) {
     tableModel.setRowCount(0);
+    for (ThongKeSanPhamDao.DongThongKe row : dong) {
+      tableModel.addRow(new Object[] {
+          row.maDongSP(),
+          row.tenDongSP(),
+          row.tenDanhMuc(),
+          row.soLuongBan(),
+          row.tienTruocThue(),
+          row.soLuongTra(),
+          row.doanhSoSauDieuChinh(),
+          recommendationBadge(row.soLuongTon(), row.soLuongBan(), row.soLuongTra(), row.doanhSoSauDieuChinh(), currentRange)
+      });
+    }
+  }
+
+  private void renderRows() {
+    trang.datDanhSach(List.of());
+    renderInsights(ThongKeSanPhamController.nhanXet(rows));
     // DAO liệt kê mọi dòng sản phẩm (kể cả dòng bằng 0), nên "không phát sinh" là không dòng nào có
     // bán hoặc trả trong kỳ (6.a).
     if (rows.stream().allMatch(r -> r.soLuongBan() == 0 && r.soLuongTra() == 0)) {
@@ -222,66 +282,49 @@ public final class SalesByProductPage implements Page {
     long tongSoLuongBan = 0L;
     long tongSoLuongTra = 0L;
     long tongDoanhSo = 0L;
-    var focusRow = sortedRows.stream()
-        .filter(row -> selectedProductCode.equals(row.maDongSP()))
-        .findFirst()
-        .orElse(sortedRows.getFirst());
 
+    trang.datDanhSach(sortedRows);
     for (ThongKeSanPhamDao.DongThongKe row : sortedRows) {
-      tableModel.addRow(new Object[] {
-          row.maDongSP(),
-          row.tenDongSP(),
-          row.tenDanhMuc(),
-          row.soLuongBan(),
-          MoneyFormat.format(row.tienTruocThue()),
-          row.soLuongTra(),
-          MoneyFormat.format(row.doanhSoSauDieuChinh()),
-          recommendationBadge(row.soLuongTon(), row.soLuongBan(), row.soLuongTra(), row.doanhSoSauDieuChinh(), currentRange)
-      });
       tongSoLuongBan += row.soLuongBan();
       tongSoLuongTra += row.soLuongTra();
       tongDoanhSo += row.doanhSoSauDieuChinh().longValue();
     }
 
-    kpiUnits.setValue(String.valueOf(tongSoLuongBan));
+    kpiUnits.setValue(String.valueOf(tongSoLuongBan - tongSoLuongTra));
     kpiRevenue.setValue(MoneyFormat.format(tongDoanhSo));
     kpiReturned.setValue(String.valueOf(tongSoLuongTra));
-
-    if (focusRow != null) {
-      focusLabel.setText(focusRow.tenDongSP());
-    } else {
-      focusLabel.setText("Tất cả dòng SP");
-    }
 
     salesChart.setUnit("Triệu ₫", "tr");
     salesChart.setData(buildPeriodRevenueChart(sortedRows));
 
-    List<Color> palette = List.of(
-        DtaqColors.CHART_1,
-        DtaqColors.CHART_2,
-        DtaqColors.CHART_3,
-        DtaqColors.CHART_4,
-        DtaqColors.CHART_5);
-    List<DonutChartPanel.DonutSlice> slices = sortedRows.stream()
-        .limit(5)
-        .map(row -> new DonutChartPanel.DonutSlice(row.tenDongSP(), row.soLuongBan(), palette.get(Math.min(palette.size() - 1, sortedRows.indexOf(row)))))
-        .toList();
-    if (slices.isEmpty()) {
-      revenueMixChart.setData(List.of());
-    } else {
-      ThongKeSanPhamDao.DongThongKe active = focusRow;
-      long sold = active.soLuongBan();
-      int stock = active.soLuongTon();
-      revenueMixChart.setData(List.of(
-          new DonutChartPanel.DonutSlice("Đã bán", sold, DtaqColors.CHART_1),
-          new DonutChartPanel.DonutSlice("Tồn kho", Math.max(stock, 0), DtaqColors.CHART_2)));
-    }
+    renderFocus();
 
     exportBtn.setEnabled(true);
     tableState.showContent();
   }
 
+  private void renderFocus() {
+    rows.stream().filter(row -> row.maDongSP().equals(selectedProductCode)).findFirst().ifPresent(row -> {
+      focusLabel.setText(row.tenDongSP());
+      revenueMixChart.setData(List.of(
+          new DonutChartPanel.DonutSlice("Đã bán", row.soLuongBan(), DtaqColors.CHART_1),
+          new DonutChartPanel.DonutSlice("Tồn kho", Math.max(row.soLuongTon(), 0), DtaqColors.CHART_2)));
+    });
+  }
+
+  private void renderInsights(List<String> nhanXet) {
+    insightList.removeAll();
+    for (String text : nhanXet) {
+      insightList.add(new InfoCallout(text), "growx");
+    }
+    insightList.revalidate();
+    insightList.repaint();
+  }
+
   static String recommendationBadge(int soLuongTon, long soLuongBan, long soLuongTra, BigDecimal doanhSoSauDieuChinh, DateRange currentRange) {
+    if (soLuongTon <= 0 && soLuongBan <= 0) {
+      return "Chưa có phát sinh / Hết hàng";
+    }
     long days = Math.max(1L, ChronoUnit.DAYS.between(currentRange.tuNgay(), currentRange.denNgay()) + 1);
     double avgDailyQty = soLuongBan / (double) days;
     double doi = avgDailyQty > 0 ? (double) soLuongTon / avgDailyQty : 9999.0;
@@ -304,8 +347,8 @@ public final class SalesByProductPage implements Page {
         .filter(row -> row.doanhSoSauDieuChinh().signum() > 0)
         .sorted(Comparator.comparing(ThongKeSanPhamDao.DongThongKe::doanhSoSauDieuChinh).reversed())
         .limit(6)
-        .map(row -> new BarChartPanel.BarPoint(nhanNgan(row.tenDongSP()),
-            row.doanhSoSauDieuChinh().movePointLeft(6).doubleValue()))
+        .map(row -> BarChartPanel.BarPoint.fromVnd(nhanNgan(row.tenDongSP()),
+            row.tenDongSP(), row.doanhSoSauDieuChinh()))
         .toList();
   }
 
@@ -314,22 +357,23 @@ public final class SalesByProductPage implements Page {
     return ten == null || ten.length() <= 14 ? ten : ten.substring(0, 13) + "…";
   }
 
-  private static final class RecommendationBadgeRenderer extends DefaultTableCellRenderer {
-    @Override
-    public Component getTableCellRendererComponent(
-        JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
-      super.getTableCellRendererComponent(table, value, isSelected, false, row, column);
-      String raw = value == null ? "" : value.toString();
-      setHorizontalAlignment(SwingConstants.LEFT);
-      setToolTipText(raw);
-      setText("<html><body style='white-space:nowrap'>" + escapeHtml(raw) + "</body></html>");
-      return this;
+  /**
+   * Ô khuyến nghị: model giữ nguyên chuỗi có emoji (test và sắp xếp dựa vào đó); khi vẽ tách emoji
+   * đầu chuỗi thành loại {@link StatusPill} vì emoji hiển thị không ổn định trong Swing.
+   */
+  private static final class RecommendationBadgeRenderer extends TableRenderers.PillRenderer {
+    RecommendationBadgeRenderer() {
+      super(RecommendationBadgeRenderer::tachEmoji);
     }
 
-    private String escapeHtml(String raw) {
-      return raw.replace("&", "&amp;")
-          .replace("<", "&lt;")
-          .replace(">", "&gt;");
+    static Pill tachEmoji(String raw) {
+      String[][] bang = {{"🟢", "SUCCESS"}, {"🔵", "INFO"}, {"🟡", "WARNING"}, {"🔴", "DANGER"}};
+      for (String[] cap : bang) {
+        if (raw.startsWith(cap[0])) {
+          return new Pill(raw.substring(cap[0].length()).strip(), StatusPill.Type.valueOf(cap[1]));
+        }
+      }
+      return new Pill(raw, StatusPill.Type.NEUTRAL);
     }
   }
 
@@ -402,20 +446,20 @@ public final class SalesByProductPage implements Page {
     if (rows.isEmpty()) {
       return;
     }
-    JFileChooser chooser = new JFileChooser();
-    chooser.setDialogTitle("Xuất báo cáo doanh số theo sản phẩm");
-    chooser.setFileFilter(new FileNameExtensionFilter("Excel Workbook (*.xlsx)", "xlsx"));
+    JFileChooser chooser = ExcelFileChoosers.taoHopThoaiXuat(
+        "Xuất báo cáo doanh số theo sản phẩm", null);
     if (chooser.showSaveDialog(view) != JFileChooser.APPROVE_OPTION) {
       return;
     }
     File selected = chooser.getSelectedFile();
     File target = selected.getName().toLowerCase().endsWith(".xlsx")
         ? selected : new File(selected.getParentFile(), selected.getName() + ".xlsx");
+    List<ThongKeSanPhamDao.DongThongKe> snapshot = List.copyOf(rows);
     exportBtn.setEnabled(false);
     new SwingWorker<ThongKeSanPhamController.KetQua<Void>, Void>() {
       @Override
       protected ThongKeSanPhamController.KetQua<Void> doInBackground() {
-        return controller.xuatExcel(target, rows);
+        return controller.xuatExcel(target, snapshot);
       }
 
       @Override
@@ -445,6 +489,12 @@ public final class SalesByProductPage implements Page {
         }
       }
     }.execute();
+  }
+
+  @Override
+  public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshSalesByProduct", filter::apply);
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.EXPORT, "exportSalesByProduct", exportBtn);
   }
 
   @Override

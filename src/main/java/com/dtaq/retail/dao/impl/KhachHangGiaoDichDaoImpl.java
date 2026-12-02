@@ -61,7 +61,7 @@ public final class KhachHangGiaoDichDaoImpl implements KhachHangGiaoDichDao {
           + " ORDER BY c.\"soSerial\"";
 
   private static final String SELECT_CHI_TIET_PHIEU_DOI =
-      "SELECT c.\"soSerial\", dsp.\"tenDongSP\", c.\"lyDoDoi\" AS \"lyDo\", NULL AS \"tinhTrangHangTra\","
+      "SELECT c.\"soSerial\", dsp.\"tenDongSP\", c.\"lyDoDoi\" AS \"lyDo\", c.\"tinhTrangHangTra\","
           + " c.\"chiTietSanPhamDoi\" AS \"serialThayThe\""
           + " FROM \"ChiTietPhieuDoi\" c"
           + " JOIN \"ChiTietHoaDon\" ct ON ct.\"maHD\" = c.\"maHD\" AND ct.\"soSerial\" = c.\"soSerial\""
@@ -128,6 +128,23 @@ public final class KhachHangGiaoDichDaoImpl implements KhachHangGiaoDichDao {
       }
     } catch (SQLException e) {
       throw new DataAccessException("Không thể tải chi tiết hóa đơn", e);
+    }
+  }
+
+  @Override
+  public java.math.BigDecimal tongHoanTra(String maKH) {
+    String sql = "SELECT COALESCE(SUM(pt.\"tienKhachDua\"), 0) FROM \"PhieuTra\" pt"
+        + " JOIN \"HoaDon\" hd ON hd.\"maHD\" = pt.\"hoaDon\""
+        + " WHERE hd.\"khachHang\" = ? AND pt.\"trangThaiXuLyPhieu\" = 'HOAN_TAT'";
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(sql)) {
+      statement.setString(1, maKH);
+      try (ResultSet resultSet = statement.executeQuery()) {
+        resultSet.next();
+        return resultSet.getBigDecimal(1);
+      }
+    } catch (SQLException e) {
+      throw new DataAccessException("Không thể tính tổng tiền đã hoàn cho khách hàng", e);
     }
   }
 

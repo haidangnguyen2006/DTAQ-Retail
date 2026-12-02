@@ -1,7 +1,7 @@
 package com.dtaq.retail.ui.page.employee;
 
-import com.dtaq.retail.controller.NhanVienController;
 import com.dtaq.retail.controller.NhanVienController.KetQuaLuuNhanVien;
+import com.dtaq.retail.controller.NhanVienController;
 import com.dtaq.retail.entity.NhanVien;
 import com.dtaq.retail.ui.component.Card;
 import com.dtaq.retail.ui.component.ConfirmDialog;
@@ -12,27 +12,26 @@ import com.dtaq.retail.ui.component.PageHeader;
 import com.dtaq.retail.ui.component.Pagination;
 import com.dtaq.retail.ui.component.SegmentedControl;
 import com.dtaq.retail.ui.component.StatefulView;
+import com.dtaq.retail.ui.component.StatusPill;
 import com.dtaq.retail.ui.component.Toast;
 import com.dtaq.retail.ui.component.table.RowAction;
+import com.dtaq.retail.ui.component.table.TableRenderers;
 import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.PhoneFormat;
 import com.dtaq.retail.ui.shell.Page;
 import com.dtaq.retail.ui.shell.PageId;
+import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Supplier;
-import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
 import javax.swing.InputMap;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
@@ -61,7 +60,7 @@ public final class EmployeePage implements Page {
   private final DtaqButton addEmployeeBtn = DtaqButton.primary("Thêm nhân viên", "plus");
   private final FormField searchField = FormField.search(null,
       "Họ tên (có dấu hoặc không), mã, tên đăng nhập, email hoặc số điện thoại");
-  private final DtaqButton searchButton = DtaqButton.secondary("Tìm kiếm");
+  private final DtaqButton searchButton = DtaqButton.secondary("Tìm kiếm", "search");
   private final SegmentedControl filter = new SegmentedControl(BO_LOC, 0);
   private final DefaultTableModel tableModel = DataTable.readOnlyModel(new String[] {
       "Mã nhân viên", "Họ và tên", "Số điện thoại", "Email", "Ngày vào làm",
@@ -93,16 +92,18 @@ public final class EmployeePage implements Page {
     view.setBackground(DtaqColors.BG_APP);
 
     PageHeader header = new PageHeader("Quản lý nhân viên", null);
-    
+    addEmployeeBtn.setShortcutKey("F4");
     addEmployeeBtn.addActionListener(e -> openAddDialog());
     header.setTrailing(addEmployeeBtn);
     view.add(header, "growx, wrap");
 
     dataTable.setCodeColumn(0);
-    dataTable.setColumnWidths(150, 170, 115, 160, 100, 95, 140, 135, 165);
+    dataTable.setColumnWidths(145, 130, 105, 130, 90, 95, 115, 105, 155);
     dataTable.setActionColumn(8,
         RowAction.secondary("Sửa", this::openEditDialog),
         RowAction.secondary("Khóa / Mở", this::confirmToggle));
+    // Model giữ chuỗi "● Hoạt động"/"○ Đã khóa"; khi vẽ bỏ ký tự chấm và hiển thị bằng StatusPill.
+    dataTable.setCustomRenderer(7, new TableRenderers.PillRenderer(EmployeePage::pillTrangThai));
     dataTable.setOnRowDoubleClick(this::openEditDialog);
     tableState = new StatefulView(dataTable, "users", "Chưa có nhân viên",
         "Bấm \"Thêm nhân viên\" để tạo tài khoản đầu tiên.");
@@ -124,13 +125,10 @@ public final class EmployeePage implements Page {
   private JPanel buildFilterRow() {
     JPanel filterRow = new JPanel(new MigLayout("fillx, insets 0", "[grow]12[]16[]", "[]"));
     filterRow.setOpaque(false);
-    searchField.getTextField().setToolTipText("Gõ từ khóa rồi nhấn Enter hoặc bấm Tìm kiếm • Esc để xóa");
+    searchField.getTextField().setToolTipText("Gõ từ khóa rồi nhấn Enter hoặc bấm Tìm kiếm (F2 · Esc để xóa)");
     searchField.getTextField().addActionListener(e -> timKiem());
     searchButton.addActionListener(e -> timKiem());
-    searchField.getTextField().registerKeyboardAction(e -> {
-      searchField.setText("");
-      loadEmployees();
-    }, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_FOCUSED);
+    Shortcuts.bindClearOnEscape(searchField.getTextField(), this::loadEmployees);
     filterRow.add(searchField.getInputComponent(), "growx, aligny center");
     filterRow.add(searchButton, "aligny center");
     filterRow.add(filter, "aligny center");
@@ -295,32 +293,25 @@ public final class EmployeePage implements Page {
 
   @Override
   public void onShow() {
-    // Không tự tải: bảng chỉ nạp khi người dùng tìm kiếm.
+    // Lần đầu mở trang nạp sẵn danh sách; các lần sau giữ nguyên dữ liệu đã nạp trong phiên.
+    if (!daTimKiem) {
+      daTimKiem = true;
+      loadEmployees();
+    }
   }
 
   private void timKiem() {
-    if (searchField.getText().isBlank()) {
-      return;
-    }
     daTimKiem = true;
     loadEmployees();
   }
 
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "focusEmployeeSearch");
-    actionMap.put("focusEmployeeSearch", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        searchField.getTextField().requestFocusInWindow();
-      }
-    });
-    inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_F4, 0), "openAddEmployee");
-    actionMap.put("openAddEmployee", new AbstractAction() {
-      @Override
-      public void actionPerformed(ActionEvent e) {
-        openAddDialog();
-      }
+    Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
+    Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "openAddEmployee", addEmployeeBtn);
+    Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshEmployees", () -> {
+      daTimKiem = true;
+      loadEmployees(true);
     });
   }
 
@@ -348,5 +339,12 @@ public final class EmployeePage implements Page {
   @Override
   public JComponent view() {
     return view;
+  }
+
+  /** Ô trạng thái: bỏ ký tự chấm đầu chuỗi ("● "/"○ ") vì pill đã có chấm riêng. */
+  static TableRenderers.PillRenderer.Pill pillTrangThai(String raw) {
+    boolean hoatDong = raw.startsWith("●");
+    String chu = (raw.startsWith("●") || raw.startsWith("○")) ? raw.substring(1).strip() : raw;
+    return new TableRenderers.PillRenderer.Pill(chu, hoatDong ? StatusPill.Type.SUCCESS : StatusPill.Type.NEUTRAL);
   }
 }

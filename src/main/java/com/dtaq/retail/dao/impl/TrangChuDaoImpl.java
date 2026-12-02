@@ -6,8 +6,10 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -54,7 +56,9 @@ public final class TrangChuDaoImpl implements TrangChuDao {
   private static final String MAY_TON_LAU =
       "SELECT COUNT(*) FROM \"SanPham\""
           + " WHERE \"trangThai\" IN ('SAN_SANG_BAN', 'HANG_LOI', 'DANG_BAO_HANH')"
-          + " AND ?::DATE - \"ngayNhapKhoBanDau\" >= ?";
+          + " AND ?::DATE - \"ngayNhapKhoBanDau\" > ?";
+
+  private static final ZoneId MUI_GIO = ZoneId.of("Asia/Ho_Chi_Minh");
 
   private final DataSource dataSource;
 
@@ -129,13 +133,15 @@ public final class TrangChuDaoImpl implements TrangChuDao {
     Objects.requireNonNull(ngay, "ngay");
     try (Connection c = dataSource.getConnection();
         PreparedStatement st = c.prepareStatement(SAO_LUU_TRONG_NGAY)) {
-      st.setObject(1, ngay.atStartOfDay());
-      st.setObject(2, ngay.plusDays(1).atStartOfDay());
+      st.setTimestamp(1, Timestamp.from(ngay.atStartOfDay(MUI_GIO).toInstant()));
+      st.setTimestamp(2, Timestamp.from(ngay.plusDays(1).atStartOfDay(MUI_GIO).toInstant()));
       try (ResultSet rs = st.executeQuery()) {
         List<SaoLuuTrongNgay> ketQua = new ArrayList<>();
         while (rs.next()) {
+          Timestamp ts = rs.getTimestamp(1);
+          LocalDateTime thoiDiem = ts == null ? null : LocalDateTime.ofInstant(ts.toInstant(), MUI_GIO);
           ketQua.add(new SaoLuuTrongNgay(
-              rs.getObject(1, LocalDateTime.class), rs.getString(2),
+              thoiDiem, rs.getString(2),
               "SUCCESS".equals(rs.getString(3))));
         }
         return ketQua;
@@ -148,6 +154,9 @@ public final class TrangChuDaoImpl implements TrangChuDao {
   @Override
   public long soMayTonLau(LocalDate ngay, int nguongNgay) {
     Objects.requireNonNull(ngay, "ngay");
+    if (nguongNgay <= 0) {
+      throw new IllegalArgumentException("Ngưỡng ngày tồn kho phải lớn hơn 0");
+    }
     try (Connection c = dataSource.getConnection();
         PreparedStatement st = c.prepareStatement(MAY_TON_LAU)) {
       st.setObject(1, ngay);

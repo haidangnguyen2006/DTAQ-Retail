@@ -88,11 +88,21 @@ public class AppShellFrame extends JFrame {
     rightContainer.setOpaque(false);
 
     topbar = new Topbar(nhanVien, onLogout);
-    topbar.setOnToggleSidebar(() -> {
+    Runnable toggleSidebar = () -> {
       sidebarChosenByUser = true;
       sidebar.setCompact(!sidebar.isCompact());
-    });
+    };
+    topbar.setOnToggleSidebar(toggleSidebar);
+    topbar.setOnShowShortcuts(this::showShortcutHelp);
     rightContainer.add(topbar, BorderLayout.NORTH);
+
+    // Phím tắt toàn cục trên khung chính: Ctrl+B thu/mở menu, F1 xem bảng phím tắt.
+    InputMap globalInput = getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+    ActionMap globalActions = getRootPane().getActionMap();
+    Shortcuts.bind(globalInput, globalActions, Shortcuts.TOGGLE_SIDEBAR,
+        "dtaq.global.toggleSidebar", toggleSidebar);
+    Shortcuts.bind(globalInput, globalActions, Shortcuts.HELP,
+        "dtaq.global.shortcutHelp", this::showShortcutHelp);
 
     cardLayout = new CardLayout();
     contentCards = new JPanel(cardLayout);
@@ -209,6 +219,51 @@ public class AppShellFrame extends JFrame {
     installedActionKeys.forEach(rootActions::remove);
     installedKeys.clear();
     installedActionKeys.clear();
+  }
+
+  @Override
+  public void dispose() {
+    if (currentPage != null) {
+      currentPage.onHide();
+      currentPage = null;
+    }
+    uninstallPageShortcuts();
+    super.dispose();
+  }
+
+  private void showShortcutHelp() {
+    var dialog = new com.dtaq.retail.ui.component.ModalDialog(
+        this, "Phím tắt hệ thống", "Các phím tắt dùng chung trên toàn ứng dụng DTAQ.", 520);
+    JPanel list = new JPanel(new net.miginfocom.swing.MigLayout("fillx, insets 0, gapy 8", "[110!][grow]", "[]"));
+    list.setOpaque(false);
+    String[][] rows = {
+        {"F1", "Mở bảng hướng dẫn phím tắt"},
+        {"F2 / Ctrl+F", "Đưa con trỏ vào ô tìm kiếm chính"},
+        {"F3", "Tìm sản phẩm (màn hình lập hóa đơn)"},
+        {"F4", "Thêm mới bản ghi / lập hóa đơn nhanh"},
+        {"F5", "Làm mới dữ liệu màn hình hiện tại"},
+        {"F8", "Hoàn tất giao dịch chính (thanh toán, đổi/trả, sao lưu)"},
+        {"Ctrl+S", "Lưu biểu mẫu, hóa đơn tạm hoặc cấu hình"},
+        {"Ctrl+E", "Xuất báo cáo ra tệp Excel"},
+        {"Ctrl+B", "Thu gọn / mở rộng menu bên trái"},
+        {"Esc", "Đóng hộp thoại hoặc xóa nhanh từ khóa tìm kiếm"}
+    };
+    for (String[] row : rows) {
+      javax.swing.JLabel k = new javax.swing.JLabel(row[0]);
+      k.setFont(com.dtaq.retail.ui.theme.DtaqFonts.CODE);
+      k.setForeground(com.dtaq.retail.ui.theme.DtaqColors.PRIMARY_STRONG);
+      javax.swing.JLabel d = new javax.swing.JLabel(row[1]);
+      d.setFont(com.dtaq.retail.ui.theme.DtaqFonts.BODY_13);
+      d.setForeground(com.dtaq.retail.ui.theme.DtaqColors.TEXT);
+      list.add(k);
+      list.add(d, "growx, wrap");
+    }
+    dialog.getBody().add(list, "growx");
+    var close = com.dtaq.retail.ui.component.DtaqButton.primary("Đóng");
+    close.addActionListener(e -> dialog.dispose());
+    dialog.setActions(close);
+    dialog.setPrimaryAction(close);
+    dialog.setVisible(true);
   }
 
   public NhanVien getNhanVien() {
