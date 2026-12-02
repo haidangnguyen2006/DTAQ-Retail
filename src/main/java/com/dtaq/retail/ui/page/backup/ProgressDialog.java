@@ -33,7 +33,6 @@ public final class ProgressDialog extends ModalDialog {
    */
   public ProgressDialog(Frame parent, String title) {
     super(parent, title, null, 480);
-    setCloseOnOverlayClick(false);
 
     stageLabel.setFont(DtaqFonts.BODY_14);
     stageLabel.setForeground(DtaqColors.TEXT);
