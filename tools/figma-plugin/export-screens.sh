@@ -4,6 +4,6 @@
 set -e
 cd "$(dirname "$0")/../.."
 mvn -q -DskipTests package
-J2D_UISCALE=1 java -Dsun.java2d.uiScale=1 \
+J2D_UISCALE=1 java -XX:+UseSerialGC -Xmx192m -Dsun.java2d.uiScale=1 \
   -cp "target/test-classes:target/dtaq-retail-1.0.0-SNAPSHOT.jar" \
   com.dtaq.retail.ui.FigmaExport tools/figma-plugin/screens "$@"
