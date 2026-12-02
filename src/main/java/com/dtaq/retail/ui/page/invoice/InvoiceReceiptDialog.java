@@ -7,6 +7,7 @@ import com.dtaq.retail.ui.format.DateFormats;
 import com.dtaq.retail.ui.format.MoneyFormat;
 import com.dtaq.retail.ui.theme.DtaqColors;
 import com.dtaq.retail.ui.theme.DtaqFonts;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Frame;
 import java.time.LocalDateTime;
@@ -17,9 +18,12 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSeparator;
 import javax.swing.JTable;
+import javax.swing.JTextArea;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableCellRenderer;
 import net.miginfocom.swing.MigLayout;
 
 /**
@@ -54,6 +58,7 @@ public class InvoiceReceiptDialog extends ModalDialog {
   ) {}
 
   private static final String[] ITEM_COLUMNS = {"STT", "Mã SP", "Tên sản phẩm", "ĐVT", "SL", "Đơn giá", "Thuế", "Thành tiền"};
+  private static final int PRODUCT_NAME_COLUMN = 2;
   private static final int ITEM_ROW_HEIGHT = 30;
 
   private final JPanel receiptPaper;
@@ -195,7 +200,7 @@ public class InvoiceReceiptDialog extends ModalDialog {
     panel.add(v, "align right, wrap");
   }
 
-  private static JPanel buildItemTable(List<ReceiptItem> items) {
+  static JPanel buildItemTable(List<ReceiptItem> items) {
     DefaultTableModel model = new DefaultTableModel(ITEM_COLUMNS, 0) {
       @Override
       public boolean isCellEditable(int row, int column) {
@@ -208,7 +213,32 @@ public class InvoiceReceiptDialog extends ModalDialog {
           MoneyFormat.format(it.donGia()), it.thue(), MoneyFormat.format(it.thanhTien())});
     }
 
-    JTable table = new JTable(model);
+    JPanel holder = new JPanel(new MigLayout("fillx, insets 0, gap 0", "[grow]", "[]0[]"));
+    JTable table = new JTable(model) {
+      @Override
+      public void doLayout() {
+        super.doLayout();
+        // Tính theo chiều rộng thực tế sau khi JTable chia cột trong khung hóa đơn.
+        boolean changed = false;
+        for (int row = 0; row < getRowCount(); row++) {
+          int width = getCellRect(row, PRODUCT_NAME_COLUMN, false).width;
+          if (width > 0) {
+            Component cell = prepareRenderer(getCellRenderer(row, PRODUCT_NAME_COLUMN),
+                row, PRODUCT_NAME_COLUMN);
+            cell.setSize(width, Short.MAX_VALUE);
+            int height = Math.max(ITEM_ROW_HEIGHT, cell.getPreferredSize().height + getRowMargin());
+            if (getRowHeight(row) != height) {
+              setRowHeight(row, height);
+              changed = true;
+            }
+          }
+        }
+        if (changed) {
+          // Để khung giấy bố trí lại sau khi lượt layout đang chạy kết thúc.
+          SwingUtilities.invokeLater(holder::revalidate);
+        }
+      }
+    };
     table.setRowHeight(ITEM_ROW_HEIGHT);
     table.setFont(DtaqFonts.CAPTION);
     table.setGridColor(DtaqColors.BORDER);
@@ -224,14 +254,33 @@ public class InvoiceReceiptDialog extends ModalDialog {
         table.getColumnModel().getColumn(i).setCellRenderer(right);
       }
     }
+    table.getColumnModel().getColumn(PRODUCT_NAME_COLUMN).setCellRenderer(new ProductNameRenderer());
     table.getTableHeader().setFont(DtaqFonts.TABLE_HEADER);
     table.getTableHeader().setReorderingAllowed(false);
     table.getTableHeader().setPreferredSize(new Dimension(0, 30));
 
-    JPanel holder = new JPanel(new MigLayout("fillx, insets 0, gap 0", "[grow]", "[]0[]"));
     holder.setOpaque(false);
     holder.add(table.getTableHeader(), "growx, wrap");
     holder.add(table, "growx");
     return holder;
+  }
+
+  private static final class ProductNameRenderer extends JTextArea implements TableCellRenderer {
+
+    private ProductNameRenderer() {
+      setLineWrap(true);
+      setWrapStyleWord(true);
+      setBorder(BorderFactory.createEmptyBorder(5, 4, 5, 4));
+    }
+
+    @Override
+    public Component getTableCellRendererComponent(
+        JTable table, Object value, boolean selected, boolean focused, int row, int column) {
+      setFont(table.getFont());
+      setForeground(table.getForeground());
+      setBackground(table.getBackground());
+      setText(value == null ? "" : value.toString());
+      return this;
+    }
   }
 }

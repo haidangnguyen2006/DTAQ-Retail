@@ -67,6 +67,7 @@ public final class ReturnsPage implements Page {
   private static final String LOI_GHI_PHIEU = "Không thể ghi phiếu đổi/trả";
   private static final String LOI_HOAN_TAT = "Không thể hoàn tất phiếu";
   private static final String LOI_TAI_DANH_SACH = "Không thể tải danh sách phiếu chờ hoàn tất";
+  private static final String LOI_GOI_Y = "Không thể tải gợi ý máy thay thế. Vui lòng thử lại.";
   private static final String CANH_BAO_NGUONG =
       "Số tiền hoàn từ 3.000.000 VND trở lên: phiếu sẽ được lưu ở trạng thái chờ Quản lý phê duyệt.";
   private static final String LOI_THIEU_SERIAL_MAY_THAY_THE =
@@ -99,7 +100,9 @@ public final class ReturnsPage implements Page {
       new SegmentedControl(new String[] {"Trả hàng", "Đổi máy"}, 0);
   private final FormField serialThayTheField =
       FormField.text("Serial máy thay thế", "Nhập serial máy khách nhận", "search");
-  private final JPanel serialPanel = new JPanel(new MigLayout("fillx, insets 0", "[grow]", "[]"));
+  private final DtaqButton goiYMayButton = DtaqButton.secondary("Gợi ý máy", "search");
+  private final JPanel serialPanel =
+      new JPanel(new MigLayout("fillx, insets 0, gapx 10", "[grow][]", "[bottom]"));
 
   private final JPanel rowMayMoi;
   private final JPanel rowChenhLech;
@@ -128,6 +131,7 @@ public final class ReturnsPage implements Page {
   private DoiTraController.MayDaBan mayDuocChon;
   private int lanTraCuu;
   private int lanXemTruoc;
+  private int lanGoiY;
   private int lanTaiDanhSach;
 
   /**
@@ -171,7 +175,7 @@ public final class ReturnsPage implements Page {
 
     henXemTruoc.setRepeats(false);
     caiDatSuKien();
-    refreshView();
+    capNhatTrangThaiForm();
   }
 
   @Override
@@ -209,12 +213,17 @@ public final class ReturnsPage implements Page {
 
   @Override
   public void onShow() {
+    if (mayDuocChon != null) {
+      capNhatXemTruoc();
+    }
     taiDanhSachChoHoanTat();
   }
 
   @Override
   public void onHide() {
     henXemTruoc.stop();
+    lanXemTruoc++;
+    dungGoiYMay();
   }
 
   /**
@@ -233,7 +242,10 @@ public final class ReturnsPage implements Page {
    */
   public void traCuuHoaDon(String maHD) {
     String ma = maHD == null ? "" : maHD.trim();
-    maHoaDonField.setText(ma);
+    if (!ma.equals(maHoaDonField.getText())) {
+      maHoaDonField.setText(ma);
+    }
+    xoaHoaDonDaTraCuu();
     maHoaDonField.setError(null);
     loiTraCuu.setVisible(false);
     int lan = ++lanTraCuu;
@@ -276,7 +288,7 @@ public final class ReturnsPage implements Page {
    * @param modelRow chỉ số dòng theo model của bảng máy đã bán
    */
   public void chonMay(int modelRow) {
-    if (modelRow < 0 || modelRow >= mayCache.size()) {
+    if (hoaDonHienTai == null || modelRow < 0 || modelRow >= mayCache.size()) {
       return;
     }
     DoiTraController.MayDaBan may = mayCache.get(modelRow);
@@ -284,18 +296,28 @@ public final class ReturnsPage implements Page {
       Toast.error(view, "Máy " + may.soSerial() + " đã được đổi/trả trước đó");
       return;
     }
+    if (may.trangThai() != TrangThaiSanPham.DA_BAN) {
+      Toast.error(view, "Máy " + may.soSerial() + " không còn ở trạng thái đã bán");
+      return;
+    }
+    if (mayDuocChon != null && mayDuocChon != may) {
+      mayDuocChon = null;
+      datLaiThongTinDoiTra();
+    }
     mayDuocChon = may;
+    capNhatTrangThaiForm();
     capNhatXemTruoc();
   }
 
   /** Tính lại phần xem trước tiền hoàn/chênh lệch ở luồng nền. */
   public void capNhatXemTruoc() {
+    henXemTruoc.stop();
+    int lan = ++lanXemTruoc;
+    xoaKetQuaTinh();
     DoiTraController.YeuCauDoiTra yeuCau = yeuCauHienTai();
     if (yeuCau == null) {
-      xoaKetQuaTinh();
       return;
     }
-    int lan = ++lanXemTruoc;
     new SwingWorker<DoiTraController.KetQuaTinh, Void>() {
       @Override
       protected DoiTraController.KetQuaTinh doInBackground() {
@@ -324,6 +346,61 @@ public final class ReturnsPage implements Page {
         }
       }
     }.execute();
+  }
+
+  private void goiYMayThayThe() {
+    DoiTraController.MayDaBan mayTra = mayDuocChon;
+    if (mayTra == null || !goiYMayButton.isEnabled()) {
+      return;
+    }
+    int lan = ++lanGoiY;
+    goiYMayButton.setBusy(true);
+    new SwingWorker<List<DoiTraController.GoiYMayThayThe>, Void>() {
+      @Override
+      protected List<DoiTraController.GoiYMayThayThe> doInBackground() {
+        return controller.goiYMayThayThe(mayTra.giaTriThanhToan());
+      }
+
+      @Override
+      protected void done() {
+        if (lan != lanGoiY) {
+          return;
+        }
+        goiYMayButton.setBusy(false);
+        try {
+          List<DoiTraController.GoiYMayThayThe> danhSach = get();
+          if (danhSach.isEmpty()) {
+            Toast.show(view, "Không có máy sẵn sàng bán trong giới hạn "
+                + MoneyFormat.formatVnd(mayTra.giaTriThanhToan()), Toast.Kind.INFO);
+            return;
+          }
+          ReplacementPickerDialog dialog = new ReplacementPickerDialog(
+              ConfirmDialog.frameOf(view), danhSach, mayTra.giaTriThanhToan());
+          dialog.setVisible(true);
+          if (lan == lanGoiY && dialog.serialDuocChon() != null) {
+            serialThayTheField.setText(dialog.serialDuocChon());
+            capNhatXemTruoc();
+          }
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+          if (e.getCause() instanceof SecurityException) {
+            Toast.error(view, LOI_QUYEN);
+          } else {
+            LOG.error("Không thể tải gợi ý máy thay thế", e.getCause());
+            Toast.error(view, LOI_GOI_Y);
+          }
+        } catch (RuntimeException e) {
+          LOG.error("Không thể hiển thị gợi ý máy thay thế", e);
+          Toast.error(view, LOI_GOI_Y);
+        }
+      }
+    }.execute();
+  }
+
+  private void dungGoiYMay() {
+    lanGoiY++;
+    goiYMayButton.setBusy(false);
   }
 
   /** Tải danh sách phiếu đã duyệt, đang chờ hoàn tất. */
@@ -429,6 +506,8 @@ public final class ReturnsPage implements Page {
     serialPanel.setOpaque(false);
     serialPanel.setVisible(false);
     serialPanel.add(serialThayTheField, "growx");
+    goiYMayButton.addActionListener(e -> goiYMayThayThe());
+    serialPanel.add(goiYMayButton, "gapbottom " + DtaqSpacing.FIELD_MESSAGE_H);
     form.add(serialPanel, "span 2, growx, wrap");
 
     card.add(form, "growx");
@@ -479,57 +558,72 @@ public final class ReturnsPage implements Page {
   }
 
   private void caiDatSuKien() {
+    theoDoiNhapLieu(maHoaDonField, () -> {
+      if (hoaDonHienTai != null || mayState.getState() == StatefulView.State.LOADING) {
+        xoaHoaDonDaTraCuu();
+      }
+      maHoaDonField.setError(null);
+      loiTraCuu.setVisible(false);
+      refreshView();
+    });
     maHoaDonField.getTextField().addActionListener(e -> traCuuHoaDon());
 
     ((JComboBox<?>) tinhTrangField.getInputComponent())
         .addActionListener(e -> capNhatXemTruoc());
 
     hinhThuc.setOnSelectionChange(index -> {
-      boolean doiMay = index == 1;
-      serialPanel.setVisible(doiMay);
-      if (!doiMay) {
+      if (index == 0) {
+        dungGoiYMay();
         serialThayTheField.setError(null);
       }
-      view.revalidate();
-      view.repaint();
+      capNhatTrangThaiForm();
       capNhatXemTruoc();
     });
 
-    lyDoField.getTextField().getDocument().addDocumentListener(new DocumentListener() {
-      @Override
-      public void insertUpdate(DocumentEvent e) {
-        henXemTruoc.restart();
-      }
-
-      @Override
-      public void removeUpdate(DocumentEvent e) {
-        henXemTruoc.restart();
-      }
-
-      @Override
-      public void changedUpdate(DocumentEvent e) {
-        henXemTruoc.restart();
-      }
-    });
+    theoDoiNhapLieu(lyDoField, this::henTinhLai);
     lyDoField.getTextField().addActionListener(e -> capNhatXemTruoc());
 
-    serialThayTheField.getTextField().getDocument().addDocumentListener(new DocumentListener() {
+    theoDoiNhapLieu(serialThayTheField, this::henTinhLai);
+    serialThayTheField.getTextField().addActionListener(e -> capNhatXemTruoc());
+  }
+
+  private static void theoDoiNhapLieu(FormField field, Runnable khiThayDoi) {
+    field.getTextField().getDocument().addDocumentListener(new DocumentListener() {
       @Override
       public void insertUpdate(DocumentEvent e) {
-        henXemTruoc.restart();
+        khiThayDoi.run();
       }
 
       @Override
       public void removeUpdate(DocumentEvent e) {
-        henXemTruoc.restart();
+        khiThayDoi.run();
       }
 
       @Override
       public void changedUpdate(DocumentEvent e) {
-        henXemTruoc.restart();
+        khiThayDoi.run();
       }
     });
-    serialThayTheField.getTextField().addActionListener(e -> capNhatXemTruoc());
+  }
+
+  private void henTinhLai() {
+    lanXemTruoc++;
+    xoaKetQuaTinh();
+    if (mayDuocChon != null) {
+      henXemTruoc.restart();
+    }
+  }
+
+  private void capNhatTrangThaiForm() {
+    boolean coMay = hoaDonHienTai != null && mayDuocChon != null;
+    boolean doiMay = coMay && hinhThuc.getSelectedIndex() == 1;
+    tinhTrangField.getInputComponent().setEnabled(coMay);
+    lyDoField.getInputComponent().setEnabled(coMay);
+    hinhThuc.setEnabled(coMay);
+    serialPanel.setVisible(doiMay);
+    serialThayTheField.getInputComponent().setEnabled(doiMay);
+    goiYMayButton.setEnabled(doiMay && !goiYMayButton.isBusy());
+    refreshView();
   }
 
   private void hienThiTraCuu(DoiTraController.KetQuaTraCuu ketQua) {
@@ -572,15 +666,9 @@ public final class ReturnsPage implements Page {
   }
 
   private void hienThiLoiTraCuu(String thongBao) {
-    hoaDonHienTai = null;
-    mayDuocChon = null;
-    mayCache.clear();
-    mayModel.setRowCount(0);
-    mayState.showEmpty();
-    thongTinHoaDon.setVisible(false);
+    xoaHoaDonDaTraCuu();
     loiTraCuu.setText(thongBao);
     loiTraCuu.setVisible(true);
-    xoaKetQuaTinh();
     refreshView();
   }
 
@@ -601,10 +689,7 @@ public final class ReturnsPage implements Page {
     datNhanDongTien(rowChenhLech, doiMay ? "Chênh lệch (không hoàn)" : "Chênh lệch");
     giaTriMayMoiLabel.setText(MoneyFormat.formatVnd(ketQua.giaTriMayMoi()));
     if (doiMay) {
-      chenhLechLabel.setText(
-          ketQua.chenhLech() == null || ketQua.chenhLech().signum() == 0
-              ? "Không chênh lệch"
-              : MoneyFormat.formatVnd(ketQua.chenhLech()));
+      chenhLechLabel.setText(ReturnReceiptDialog.hienThiChenhLechDoi(ketQua.chenhLech()));
       // D17: ngưỡng 3.000.000 chỉ áp cho phiếu trả, không áp cho đổi hàng.
       canhBaoNguong.setVisible(false);
     } else {
@@ -613,7 +698,7 @@ public final class ReturnsPage implements Page {
     }
     soTienHoanLabel.setText(MoneyFormat.formatVnd(ketQua.soTienHoan()));
     loiTinh.setVisible(false);
-    hoanTatButton.setEnabled(true);
+    hoanTatButton.setEnabled(!hoanTatButton.isBusy());
     refreshView();
   }
 
@@ -638,6 +723,7 @@ public final class ReturnsPage implements Page {
     if (yeuCau == null) {
       return;
     }
+    int lan = lanXemTruoc;
     hoanTatButton.setBusy(true);
     new SwingWorker<DoiTraController.KetQuaTinh, Void>() {
       @Override
@@ -647,9 +733,13 @@ public final class ReturnsPage implements Page {
 
       @Override
       protected void done() {
+        hoanTatButton.setBusy(false);
+        if (lan != lanXemTruoc) {
+          capNhatXemTruoc();
+          return;
+        }
         try {
           DoiTraController.KetQuaTinh ketQua = get();
-          hoanTatButton.setBusy(false);
           hienThiKetQuaTinh(ketQua);
           if (!ketQua.hopLe()) {
             return;
@@ -665,10 +755,8 @@ public final class ReturnsPage implements Page {
               () -> guiPhieu(yeuCau));
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
-          hoanTatButton.setBusy(false);
           Toast.error(view, LOI_TINH_PHIEU);
         } catch (ExecutionException e) {
-          hoanTatButton.setBusy(false);
           if (e.getCause() instanceof SecurityException) {
             Toast.error(view, LOI_QUYEN);
           } else {
@@ -676,7 +764,6 @@ public final class ReturnsPage implements Page {
             Toast.error(view, LOI_TINH_PHIEU);
           }
         } catch (RuntimeException e) {
-          hoanTatButton.setBusy(false);
           LOG.error("Không thể tính tiền đổi/trả", e);
           Toast.error(view, LOI_TINH_PHIEU);
         }
@@ -845,25 +932,29 @@ public final class ReturnsPage implements Page {
   }
 
   private void xoaForm() {
-    henXemTruoc.stop();
-    lanTraCuu++;
-    lanXemTruoc++;
-    hoaDonHienTai = null;
-    mayDuocChon = null;
+    xoaHoaDonDaTraCuu();
     maHoaDonField.setText("");
     maHoaDonField.setError(null);
+    loiTraCuu.setVisible(false);
+  }
+
+  private void xoaHoaDonDaTraCuu() {
+    lanTraCuu++;
+    hoaDonHienTai = null;
+    mayDuocChon = null;
+    datLaiThongTinDoiTra();
+    thongTinHoaDon.setVisible(false);
+    mayCache.clear();
+    mayModel.setRowCount(0);
+    mayState.showEmpty();
+  }
+
+  private void datLaiThongTinDoiTra() {
     lyDoField.setText("");
     serialThayTheField.setText("");
     serialThayTheField.setError(null);
     ((JComboBox<?>) tinhTrangField.getInputComponent()).setSelectedIndex(0);
     hinhThuc.select(0);
-    serialPanel.setVisible(false);
-    thongTinHoaDon.setVisible(false);
-    loiTraCuu.setVisible(false);
-    mayCache.clear();
-    mayModel.setRowCount(0);
-    mayState.showEmpty();
-    xoaKetQuaTinh();
   }
 
   private DoiTraController.YeuCauDoiTra yeuCauHienTai() {
@@ -933,8 +1024,8 @@ public final class ReturnsPage implements Page {
   static String noiDungXacNhan(boolean doiMay, DoiTraController.KetQuaTinh ketQua) {
     if (doiMay) {
       if (ketQua.chenhLech() != null && ketQua.chenhLech().signum() < 0) {
-        return "Đổi sang máy có giá trị thấp hơn; đổi hàng không hoàn tiền, phần chênh lệch "
-            + MoneyFormat.formatVnd(ketQua.chenhLech()) + " sẽ không được hoàn lại. "
+        return "Đổi sang máy có giá trị thấp hơn. Phần chênh lệch "
+            + ReturnReceiptDialog.hienThiChenhLechDoi(ketQua.chenhLech()) + " sẽ không được hoàn lại. "
             + "Xác nhận lập phiếu đổi?";
       }
       return "Đổi ngang giá, không hoàn tiền và không thu thêm. Xác nhận lập phiếu đổi?";

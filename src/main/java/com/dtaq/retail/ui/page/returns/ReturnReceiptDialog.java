@@ -91,10 +91,7 @@ public final class ReturnReceiptDialog extends ModalDialog {
     BigDecimal soTienHoan = ketQua.soTienHoan() == null ? BigDecimal.ZERO : ketQua.soTienHoan();
     if (doiMay) {
       // D17: đổi hàng chỉ ngang bằng hoặc thấp hơn, không hoàn tiền, không thu thêm.
-      String giaTriChenhLech = chenhLech.signum() == 0
-          ? "Không chênh lệch"
-          : MoneyFormat.formatVnd(chenhLech);
-      themDongTien(totals, "Chênh lệch (không hoàn):", giaTriChenhLech, true);
+      themDongTien(totals, "Chênh lệch (không hoàn):", hienThiChenhLechDoi(chenhLech), true);
       themDongTien(totals, "Hoàn tiền:", "Không hoàn tiền", false);
     } else {
       boolean hoanTrungChenhLech =
@@ -132,6 +129,12 @@ public final class ReturnReceiptDialog extends ModalDialog {
     receiptPaper.revalidate();
     receiptPaper.repaint();
     setMinimumSize(new Dimension(RECEIPT_WIDTH + 40, 420));
+  }
+
+  static String hienThiChenhLechDoi(BigDecimal chenhLech) {
+    return chenhLech == null || chenhLech.signum() == 0
+        ? "Không chênh lệch"
+        : MoneyFormat.formatVnd(chenhLech.abs());
   }
 
   private static void themDongThongTin(JPanel panel, String nhan, String giaTri) {

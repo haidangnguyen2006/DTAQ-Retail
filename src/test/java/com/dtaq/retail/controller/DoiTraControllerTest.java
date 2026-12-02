@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.dtaq.retail.config.ReturnConfig;
+import com.dtaq.retail.controller.DoiTraController.GoiYMayThayThe;
 import com.dtaq.retail.controller.DoiTraController.KetQuaGhi;
 import com.dtaq.retail.controller.DoiTraController.KetQuaTinh;
 import com.dtaq.retail.controller.DoiTraController.KetQuaTraCuu;
@@ -310,6 +311,34 @@ class DoiTraControllerTest {
 
     assertTrue(tinh.hopLe(), tinh.thongBao());
     assertTrue(tinh.chenhLech().signum() <= 0);
+    assertTrue(controller.goiYMayThayThe(tinh.giaTriMayTra()).isEmpty());
+    List<GoiYMayThayThe> goiY = coKhuyenMai.goiYMayThayThe(tinh.giaTriMayTra());
+    assertEquals(List.of(SERIAL_THAY_THE), goiY.stream().map(GoiYMayThayThe::soSerial).toList());
+    assertEquals(tinh.giaTriMayMoi(), goiY.getFirst().giaTri());
+  }
+
+  @Test
+  @DisplayName("Gợi ý chỉ gồm máy sẵn sàng bán trong giới hạn giá, ưu tiên gần ngang giá")
+  void goiYMayNgangGiaHoacReHon() {
+    sanPhamDao.them(may("SAM-TV-0051", dongPhoThong, TrangThaiSanPham.SAN_SANG_BAN));
+    sanPhamDao.them(may("SAM-TV-0052", dongTivi, TrangThaiSanPham.SAN_SANG_BAN));
+    sanPhamDao.them(may("SAM-TV-0053", dongPhoThong, TrangThaiSanPham.HANG_LOI));
+    DongSanPham dongNgung = new DongSanPham(
+        "DSP-2026-000004", "Dòng đã ngừng bán", null, "Chiếc", 1, BigDecimal.TEN,
+        new BigDecimal("2000000"), false, HOM_NAY.minusDays(30), HOM_NAY);
+    sanPhamDao.them(may("SAM-TV-0054", dongNgung, TrangThaiSanPham.SAN_SANG_BAN));
+
+    BigDecimal gioiHan = controller.traCuuHoaDon(MA_HD).mayDaBan().getFirst().giaTriThanhToan();
+    List<GoiYMayThayThe> goiY = controller.goiYMayThayThe(gioiHan);
+
+    assertEquals(List.of("SAM-TV-0052", "SAM-TV-0051"),
+        goiY.stream().map(GoiYMayThayThe::soSerial).toList());
+    assertEquals(0, gioiHan.compareTo(goiY.getFirst().giaTri()));
+    assertEquals(dongPhoThong.maDongSP(), goiY.getLast().maDongSP());
+    assertEquals(dongPhoThong.tenDongSP(), goiY.getLast().tenDongSP());
+
+    CurrentSession.set(QUAN_LY);
+    assertThrows(SecurityException.class, () -> controller.goiYMayThayThe(gioiHan));
   }
 
   @Test
@@ -1074,7 +1103,7 @@ class DoiTraControllerTest {
 
     @Override
     public List<SanPham> findByTrangThai(TrangThaiSanPham trangThai) {
-      throw new UnsupportedOperationException("Không dùng trong kiểm thử UC006");
+      return theoSerial.values().stream().filter(may -> may.trangThai() == trangThai).toList();
     }
 
     @Override

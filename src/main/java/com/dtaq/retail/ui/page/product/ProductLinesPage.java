@@ -30,7 +30,9 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ExecutionException;
 import javax.swing.ActionMap;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.InputMap;
 import javax.swing.JComboBox;
@@ -77,6 +79,7 @@ public final class ProductLinesPage implements Page {
   private final PagedLoader<DongSanPham> trang =
       new PagedLoader<>(pagination, KICH_THUOC_TRANG, "dòng sản phẩm", this::veBang);
   private boolean daTimKiem;
+  private int lanTaiDanhMuc;
   private DongSanPham dongDangChon;
 
   public ProductLinesPage(DongSanPhamController controller, DanhMucSanPhamDao danhMucSanPhamDao) {
@@ -184,6 +187,7 @@ public final class ProductLinesPage implements Page {
     Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
     Shortcuts.bindButton(inputMap, actionMap, Shortcuts.SAVE, "saveProductLine", saveButton);
     Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshProductLines", () -> {
+      taiDanhMuc();
       if (daTimKiem && trang.daCoNguon()) {
         trang.lamMoi();
       } else {
@@ -192,14 +196,20 @@ public final class ProductLinesPage implements Page {
     });
   }
 
-  /** Lần đầu mở trang: nạp sẵn trang đầu ở luồng nền; các lần sau giữ nguyên dữ liệu đã nạp. */
+  /** Làm mới danh mục mỗi lần mở trang và giữ trang kết quả tìm kiếm đang xem. */
   @Override
   public void onShow() {
+    taiDanhMuc();
     trang.chayNen(statefulView::showLoading,
         loi -> statefulView.showError("Không thể tải danh sách dòng sản phẩm. Vui lòng thử lại."));
     if (!daTimKiem) {
       timKiem();
     }
+  }
+
+  @Override
+  public void onHide() {
+    lanTaiDanhMuc++;
   }
 
   public ProductLinesPage(DongSanPhamController controller) {
@@ -231,14 +241,51 @@ public final class ProductLinesPage implements Page {
     return text.toString();
   }
 
-  private void taiDanhSach() {
-    categoryBox.removeAllItems();
-    List<DanhMucSanPham> danhMuc = danhMucSanPhamDao != null ? danhMucSanPhamDao.findAll() : List.of();
-    for (DanhMucSanPham item : danhMuc) {
-      categoryBox.addItem(item);
+  private void taiDanhMuc() {
+    if (danhMucSanPhamDao == null) {
+      return;
     }
+    int lan = ++lanTaiDanhMuc;
+    new SwingWorker<List<DanhMucSanPham>, Void>() {
+      @Override
+      protected List<DanhMucSanPham> doInBackground() {
+        return danhMucSanPhamDao.findAll();
+      }
 
-    // Danh mục ở trên là lựa chọn của form; bảng nạp theo trang khi mở trang hoặc khi tìm kiếm.
+      @Override
+      protected void done() {
+        if (lan != lanTaiDanhMuc) {
+          return;
+        }
+        try {
+          capNhatDanhMuc(get());
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+          Toast.error(view, "Không thể tải danh mục. Nhấn F5 để thử lại.");
+        }
+      }
+    }.execute();
+  }
+
+  private void capNhatDanhMuc(List<DanhMucSanPham> danhSach) {
+    DanhMucSanPham dangChon = (DanhMucSanPham) categoryBox.getSelectedItem();
+    if (dangChon == null && dongDangSua != null) {
+      // Người dùng có thể mở một dòng để sửa khi danh mục vẫn đang được tải.
+      dangChon = dongDangSua.danhMucSanPham();
+    }
+    DefaultComboBoxModel<DanhMucSanPham> model =
+        new DefaultComboBoxModel<>(danhSach.toArray(DanhMucSanPham[]::new));
+    if (dangChon != null || categoryBox.getItemCount() > 0) {
+      String ma = dangChon == null ? null : dangChon.maDanhMuc();
+      model.setSelectedItem(danhSach.stream()
+          .filter(danhMuc -> danhMuc.maDanhMuc().equals(ma))
+          .findFirst().orElse(null));
+    }
+    categoryBox.setModel(model);
+  }
+
+  private void taiDanhSach() {
     if (!daTimKiem) {
       dongDangChon = null;
       danhSachDong.clear();

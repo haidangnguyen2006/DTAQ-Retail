@@ -67,6 +67,11 @@ public final class DtaqStyles {
           + "; pressedBackground: " + hex(DtaqColors.BORDER)
           + "; borderWidth: 0; arc: 12";
 
+  /** Nút DTAQ có màu nền/chữ riêng nên FlatLaf bỏ qua focusedBackground/focusedForeground. */
+  public static final String DIALOG_ACTION_FOCUSED =
+      "; background: " + hex(DtaqColors.PRIMARY_SOFT_2)
+          + "; foreground: " + hex(DtaqColors.TEXT);
+
   /** Nút nhỏ trong ô bảng / thanh công cụ: thêm lề ngang gọn và bỏ chiều rộng tối thiểu. */
   public static final String SMALL_BUTTON_EXTRA = "; minimumWidth: 0; margin: 2,10,2,10; arc: 8";
 
