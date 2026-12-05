@@ -177,8 +177,13 @@ public final class ProductLinesPage implements Page {
 
   /** Tìm theo từ khóa đang nhập; dùng chung cho nút Tìm kiếm và kiểm thử. */
   void timKiem() {
-    daTimKiem = true;
     String tuKhoa = searchField.getText();
+    if (tuKhoa.isBlank()) {
+      searchField.setError("Vui lòng nhập từ khóa.");
+      return;
+    }
+    searchField.setError(null);
+    daTimKiem = true;
     trang.datNguon((boQua, gioiHan) -> controller.timTrang(tuKhoa, boQua, gioiHan));
   }
 
@@ -190,8 +195,6 @@ public final class ProductLinesPage implements Page {
       taiDanhMuc();
       if (daTimKiem && trang.daCoNguon()) {
         trang.lamMoi();
-      } else {
-        timKiem();
       }
     });
   }
@@ -202,9 +205,6 @@ public final class ProductLinesPage implements Page {
     taiDanhMuc();
     trang.chayNen(statefulView::showLoading,
         loi -> statefulView.showError("Không thể tải danh sách dòng sản phẩm. Vui lòng thử lại."));
-    if (!daTimKiem) {
-      timKiem();
-    }
   }
 
   @Override

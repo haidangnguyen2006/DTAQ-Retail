@@ -7,7 +7,6 @@ import com.dtaq.retail.dao.KhachHangGiaoDichDao.ChiTietPhieuView;
 import com.dtaq.retail.dao.KhachHangGiaoDichDao.HoaDonTomTat;
 import com.dtaq.retail.dao.KhachHangGiaoDichDao.LoaiPhieu;
 import com.dtaq.retail.dao.KhachHangGiaoDichDao.PhieuTomTat;
-import com.dtaq.retail.dao.Trang;
 import com.dtaq.retail.entity.KhachHang;
 import com.dtaq.retail.entity.TinhTrangHangTra;
 import com.dtaq.retail.entity.TrangThaiDuyet;
@@ -34,10 +33,8 @@ import com.dtaq.retail.util.TienUtil;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import javax.swing.ActionMap;
@@ -74,7 +71,7 @@ public final class CustomerLookupPage implements Page {
   private final DtaqButton searchButton = DtaqButton.secondary("Tìm kiếm", "search");
   private final StatefulView resultState;
 
-  /** Danh sách chọn khi duyệt sẵn theo trang hoặc khi từ khóa khớp nhiều khách. */
+  /** Danh sách chọn khi từ khóa khớp nhiều khách. */
   private final DefaultTableModel matchModel = DataTable.readOnlyModel(new String[] {
       "Mã khách hàng", "Họ và tên", "Số điện thoại", "Địa chỉ"});
   private final DataTable matchTable = new DataTable(matchModel);
@@ -82,11 +79,8 @@ public final class CustomerLookupPage implements Page {
   private final Pagination matchPagination = new Pagination();
   private final PagedLoader<KhachHang> matchLoader =
       new PagedLoader<>(matchPagination, MATCH_PAGE_SIZE, "khách hàng", this::veMatchTrang);
-  /** Bộ nhớ đệm theo phiên cho các trang duyệt khách (key = offset); chỉ truy vấn mỗi trang một lần. */
-  private final Map<Integer, Trang<KhachHang>> boDemTrangDuyet = new ConcurrentHashMap<>();
   private final Card matchCard = Card.standard();
-  private boolean daKhoiTaoDanhSach;
-  private boolean dangDuyetTatCa;
+
 
   private final KpiCard kpiChiTieu = new KpiCard("Tổng chi tiêu", "—", "").withIcon("banknote", com.dtaq.retail.ui.theme.DtaqColors.CHART_3);
   private final KpiCard kpiHoaDon = new KpiCard("Số hóa đơn", "—", "").withIcon("receipt-text", com.dtaq.retail.ui.theme.DtaqColors.CHART_1);
@@ -165,7 +159,7 @@ public final class CustomerLookupPage implements Page {
     });
     matchState = new StatefulView(matchTable, "users", "Chưa có khách hàng",
         "Chưa có hồ sơ khách hàng nào trong hệ thống.");
-    matchState.setOnRetry(this::napDanhSachDuyet);
+    matchState.setOnRetry(this::search);
     matchLoader.chayNen(matchState::showLoading, loi -> {
       matchState.showError(loi instanceof SecurityException ? loi.getMessage() : LOAD_ERROR);
       matchCard.setVisible(true);
@@ -313,32 +307,29 @@ public final class CustomerLookupPage implements Page {
   private record KetQuaTraCuu(KhachHang khachHang, List<HoaDonTomTat> hoaDons,
       List<PhieuTomTat> phieus, java.math.BigDecimal daHoanTra) {}
 
-  private void napDanhSachDuyet() {
-    dangDuyetTatCa = true;
-    matchCard.setVisible(true);
-    matchLoader.datNguon((boQua, gioiHan) ->
-        boDemTrangDuyet.computeIfAbsent(boQua, k -> controller.danhSachTrang(k, gioiHan)));
-    resultState.showEmpty("users", "Chọn một khách hàng",
-        "Chọn một khách hàng trong danh sách phía trên hoặc nhập từ khóa để xem giao dịch.");
-    view.revalidate();
-  }
-
   private void search() {
     String tuKhoa = sdtField.getText().trim();
     sdtField.setError(null);
-    if (tuKhoa.isEmpty()) {
+    if (tuKhoa.isBlank()) {
       ++searchRequest;
-      if (!dangDuyetTatCa || !matchLoader.daCoNguon()) {
-        napDanhSachDuyet();
-      } else {
-        matchCard.setVisible(true);
-        resultState.showEmpty("users", "Chọn một khách hàng",
-            "Chọn một khách hàng trong danh sách phía trên hoặc nhập từ khóa để xem giao dịch.");
-        view.revalidate();
-      }
+      ++hoaDonRequest;
+      ++phieuRequest;
+      hoaDons.clear();
+      phieus.clear();
+      hoaDonTrang.datDanhSach(List.of());
+      phieuTrang.datDanhSach(List.of());
+      resetChiTietHoaDon();
+      resetChiTietPhieu();
+
+      matchLoader.datDanhSach(List.of());
+      matchCard.setVisible(false);
+      sdtField.setError("Vui lòng nhập điều kiện tìm kiếm.");
+      resultState.showEmpty("search", "Chưa tra cứu", "Nhập điều kiện rồi nhấn Tìm kiếm.");
       return;
     }
-    dangDuyetTatCa = false;
+
+    ++hoaDonRequest;
+    ++phieuRequest;
     int request = ++searchRequest;
     resultState.showLoading();
     run(() -> controller.timGanDung(tuKhoa, MAX_MATCHES), ketQua -> {
@@ -378,7 +369,7 @@ public final class CustomerLookupPage implements Page {
     } else {
       matchState.showContent();
     }
-    matchCard.setVisible(dangDuyetTatCa || matchLoader.tongSo() > 1);
+    matchCard.setVisible(matchLoader.tongSo() > 1);
     view.revalidate();
   }
 
@@ -615,25 +606,16 @@ public final class CustomerLookupPage implements Page {
 
   // ---------------------------------------------------------------- Page
 
-  /** Lần đầu mở màn hình: nạp sẵn trang 1 theo mã khách hàng và giữ lại trong phiên. */
+  /** Mở màn hình không phát truy vấn; dữ liệu chỉ tải khi tìm hợp lệ. */
   @Override
   public void onShow() {
-    if (!daKhoiTaoDanhSach) {
-      daKhoiTaoDanhSach = true;
-      napDanhSachDuyet();
-    }
   }
 
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
     Shortcuts.bindSearch(inputMap, actionMap, sdtField.getTextField());
     Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshCustomerLookup", () -> {
-      boDemTrangDuyet.clear();
-      if (dangDuyetTatCa && matchLoader.daCoNguon()) {
-        matchLoader.lamMoi();
-      } else {
-        search();
-      }
+      search();
     });
   }
 

@@ -153,9 +153,14 @@ public final class EmployeePage implements Page {
     if (!daTimKiem) {
       return;
     }
-    int request = ++loadRequest;
     Boolean status = selectedStatus();
     String tuKhoa = searchField.getText();
+    if (tuKhoa.isBlank()) {
+      searchField.setError("Vui lòng nhập từ khóa.");
+      return;
+    }
+    searchField.setError(null);
+    int request = ++loadRequest;
     tableState.showLoading();
     new SwingWorker<List<NhanVien>, Void>() {
       @Override
@@ -291,16 +296,11 @@ public final class EmployeePage implements Page {
     }.execute();
   }
 
-  @Override
-  public void onShow() {
-    // Lần đầu mở trang nạp sẵn danh sách; các lần sau giữ nguyên dữ liệu đã nạp trong phiên.
-    if (!daTimKiem) {
-      daTimKiem = true;
-      loadEmployees();
-    }
-  }
-
   private void timKiem() {
+    if (searchField.getText().isBlank()) {
+      searchField.setError("Vui lòng nhập từ khóa.");
+      return;
+    }
     daTimKiem = true;
     loadEmployees();
   }
@@ -310,7 +310,6 @@ public final class EmployeePage implements Page {
     Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
     Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "openAddEmployee", addEmployeeBtn);
     Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshEmployees", () -> {
-      daTimKiem = true;
       loadEmployees(true);
     });
   }

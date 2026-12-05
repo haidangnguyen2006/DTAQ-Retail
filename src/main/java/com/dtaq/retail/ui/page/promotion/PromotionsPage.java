@@ -132,6 +132,7 @@ public final class PromotionsPage implements Page {
     tableCard.add(pagination, "growx");
     view.add(tableCard, "grow, push");
     configureLineFilter();
+    renderFilteredList();
     lineFilter.addActionListener(e -> renderFilteredList());
     statusFilter.addActionListener(e -> renderFilteredList());
   }
@@ -143,9 +144,14 @@ public final class PromotionsPage implements Page {
     com.dtaq.retail.ui.component.FormField lineField =
         new com.dtaq.retail.ui.component.FormField("Dòng sản phẩm", lineFilter);
     lineField.setShortcut("F2");
+    lineFilter.setToolTipText("Bấm Làm mới để nạp lựa chọn dòng sản phẩm.");
     row.add(lineField, "wmin 0");
     row.add(new com.dtaq.retail.ui.component.FormField("Trạng thái", statusFilter), "wmin 0");
     searchButton.addActionListener(e -> {
+      if (!coBoLoc()) {
+        Toast.show(view, "Chọn dòng sản phẩm hoặc trạng thái trước khi tìm.", Toast.Kind.INFO);
+        return;
+      }
       daTimKiem = true;
       loadData();
     });
@@ -173,14 +179,6 @@ public final class PromotionsPage implements Page {
   @Override public String section() { return "Quản lý"; }
   @Override public JComponent view() { return view; }
   @Override public boolean scrollable() { return false; }
-  @Override public void onShow() {
-    // Lần đầu mở trang nạp sẵn danh sách; các lần sau giữ nguyên dữ liệu đã nạp trong phiên.
-    if (!daTimKiem) {
-      daTimKiem = true;
-      loadData();
-    }
-  }
-
   @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
     Shortcuts.bindFocus(inputMap, actionMap, lineFilter);
@@ -188,19 +186,30 @@ public final class PromotionsPage implements Page {
     Shortcuts.bindButton(inputMap, actionMap, Shortcuts.REFRESH, "taiLaiKhuyenMai", refreshButton);
   }
 
+  private boolean coBoLoc() {
+    return lineFilter.getSelectedItem() != null || statusFilter.getSelectedIndex() > 0;
+  }
+
   /** Tải danh sách khuyến mãi và dòng sản phẩm ngoài EDT. */
   public void loadData() {
+    loadData(false);
+  }
+
+  private void loadData(boolean moFormThem) {
+    boolean taiKetQua = daTimKiem && coBoLoc();
+    addButton.setEnabled(false);
     tableState.showLoading();
     refreshButton.setEnabled(false);
     new SwingWorker<PageData, Void>() {
       @Override protected PageData doInBackground() {
         // Trước lần tìm kiếm đầu tiên chỉ nạp dòng sản phẩm cho bộ lọc, không nạp bảng.
         return new PageData(
-            daTimKiem ? controller.layDanhSach() : List.of(), controller.layDanhSachDongSanPham(),
+            taiKetQua ? controller.layDanhSach() : List.of(), controller.layDanhSachDongSanPham(),
             laQuanLy ? controller.layDanhSachDanhMuc() : List.of());
       }
       @Override protected void done() {
         refreshButton.setEnabled(true);
+        addButton.setEnabled(laQuanLy);
         try {
           PageData data = get();
           promotions.clear();
@@ -216,8 +225,14 @@ public final class PromotionsPage implements Page {
             productLines.stream().filter(dsp -> dsp.maDongSP().equals(selected.maDongSP()))
                 .findFirst().ifPresent(lineFilter::setSelectedItem);
           }
-          addButton.setEnabled(laQuanLy && !productLines.isEmpty());
           renderFilteredList();
+          if (moFormThem) {
+            if (productLines.isEmpty()) {
+              Toast.show(view, "Chưa có dòng sản phẩm để gắn khuyến mãi", Toast.Kind.ERROR);
+            } else {
+              openAddDialog();
+            }
+          }
         } catch (Exception e) {
           tableState.showError("Không thể tải danh sách khuyến mãi. Vui lòng thử lại.");
         }
@@ -227,7 +242,7 @@ public final class PromotionsPage implements Page {
 
   private void renderFilteredList() {
     tableModel.setRowCount(0);
-    if (!daTimKiem) {
+    if (!daTimKiem || !coBoLoc()) {
       countPill.setText("0 chương trình");
       tableState.showEmpty("search", "Chưa tra cứu", "Chọn bộ lọc rồi bấm Tìm kiếm.");
       return;
@@ -294,7 +309,7 @@ public final class PromotionsPage implements Page {
       return;
     }
     if (productLines.isEmpty()) {
-      Toast.show(view, "Chưa có dòng sản phẩm để gắn khuyến mãi", Toast.Kind.ERROR);
+      loadData(true);
       return;
     }
     Frame parent = ConfirmDialog.frameOf(view);
@@ -347,7 +362,6 @@ public final class PromotionsPage implements Page {
           if (result.thanhCong()) {
             dialog.dispose();
             Toast.show(view, result.thongBao(), Toast.Kind.SUCCESS);
-            daTimKiem = true;
             loadData();
           } else {
             dialog.setErrorMessage(result.thongBao());
@@ -383,7 +397,6 @@ public final class PromotionsPage implements Page {
           moXemTruocNhap(daNhap.ketQua());
         } else {
           Toast.show(view, "Đã nhập " + daNhap.soChuongTrinh() + " chương trình", Toast.Kind.SUCCESS);
-          daTimKiem = true;
           loadData();
         }
       }, () -> dialog.setBusy(false));

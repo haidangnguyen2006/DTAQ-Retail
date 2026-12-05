@@ -765,12 +765,15 @@ public class RetailInvoicePage implements Page {
 
   private void doiTuKhoaSanPham() {
     hideResults();
-    timKiemTre.restart();
+    if (!productSearchField.getText().isBlank()) {
+      timKiemTre.restart();
+    }
   }
 
   private void triggerProductSearch() {
-    if (onProductSearch != null && !isLocked()) {
-      onProductSearch.accept(productSearchField.getText().trim());
+    String keyword = productSearchField.getText().trim();
+    if (onProductSearch != null && !isLocked() && !keyword.isBlank()) {
+      onProductSearch.accept(keyword);
     }
   }
 

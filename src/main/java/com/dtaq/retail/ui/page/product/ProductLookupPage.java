@@ -1,7 +1,6 @@
 package com.dtaq.retail.ui.page.product;
 
 import com.dtaq.retail.controller.TraCuuSanPhamController;
-import com.dtaq.retail.dao.Trang;
 import com.dtaq.retail.exception.DataAccessException;
 import com.dtaq.retail.ui.component.Pagination;
 import com.dtaq.retail.ui.component.PagedLoader;
@@ -21,9 +20,7 @@ import com.dtaq.retail.ui.shell.Shortcuts;
 import com.dtaq.retail.ui.theme.DtaqSpacing;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import javax.swing.ActionMap;
 import javax.swing.InputMap;
@@ -61,11 +58,7 @@ public final class ProductLookupPage implements Page {
       new PagedLoader<>(chiTietTrangPagination, 20, "máy", this::veChiTiet);
   private final StatefulView detailState;
 
-  /** Bộ nhớ đệm theo phiên cho các trang duyệt dòng sản phẩm (key = offset); chỉ truy vấn mỗi trang một lần. */
-  private final Map<Integer, Trang<TraCuuSanPhamController.KetQuaDong>> boDemTrangDuyet =
-      new ConcurrentHashMap<>();
-  private boolean daKhoiTao;
-  private boolean dangDuyetTatCa;
+
   private SwingWorker<List<TraCuuSanPhamController.KetQuaDong>, Void> timKiemDangChay;
 
   public ProductLookupPage(TraCuuSanPhamController controller) {
@@ -176,24 +169,21 @@ public final class ProductLookupPage implements Page {
     detailState.showEmpty("package", "Chưa có máy", "Chọn một dòng sản phẩm để xem chi tiết.");
   }
 
-  /** Nạp từng trang dòng sản phẩm theo mã dòng tăng dần; trang đã nạp giữ lại trong phiên. */
-  private void napDanhSachDuyet() {
-    huyTimKiem();
-    dangDuyetTatCa = true;
-    ketQuaTrang.datNguon((boQua, gioiHan) ->
-        boDemTrangDuyet.computeIfAbsent(boQua, k -> controller.timTrang(k, gioiHan)));
-  }
-
+  /** Chỉ truy vấn khi người dùng cung cấp từ khóa. */
   private void refreshResults() {
     String keyword = keywordText();
-    if (keyword.isEmpty()) {
-      if (!dangDuyetTatCa || !ketQuaTrang.daCoNguon()) {
-        napDanhSachDuyet();
-      }
+    if (keyword.isBlank()) {
+      huyTimKiem();
+
+      ketQuaTrang.datDanhSach(List.of());
+      chiTietTrang.datDanhSach(List.of());
+      keywordField.setError("Vui lòng nhập điều kiện tìm kiếm.");
+      tableState.showEmpty("search", "Chưa tra cứu", "Nhập điều kiện rồi nhấn Tìm kiếm.");
       return;
     }
+    keywordField.setError(null);
     huyTimKiem();
-    dangDuyetTatCa = false;
+
     var chi = switch (criteria.getSelectedIndex()) {
       case 1 -> TraCuuSanPhamController.TieuChi.DONG_SAN_PHAM;
       case 2 -> TraCuuSanPhamController.TieuChi.DANH_MUC;
@@ -241,8 +231,8 @@ public final class ProductLookupPage implements Page {
     if (dong.isEmpty()) {
       chiTietTrang.datDanhSach(List.of());
       tableState.showEmpty("search",
-          dangDuyetTatCa ? "Chưa có dòng sản phẩm" : "Không tìm thấy kết quả",
-          dangDuyetTatCa ? "Chưa có dòng sản phẩm nào trong hệ thống." : "Thử từ khóa hoặc tiêu chí khác.");
+          "Không tìm thấy kết quả",
+          "Thử từ khóa hoặc tiêu chí khác.");
       detailState.showEmpty("package", "Chưa có máy", "Chọn một dòng sản phẩm để xem chi tiết.");
       return;
     }
@@ -320,10 +310,6 @@ public final class ProductLookupPage implements Page {
   /** Lần đầu mở màn hình: nạp sẵn trang 1 theo mã dòng và giữ lại các trang đã tải trong phiên. */
   @Override
   public void onShow() {
-    if (!daKhoiTao) {
-      daKhoiTao = true;
-      napDanhSachDuyet();
-    }
   }
 
   @Override
@@ -335,12 +321,7 @@ public final class ProductLookupPage implements Page {
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
     Shortcuts.bindSearch(inputMap, actionMap, keywordField.getTextField());
     Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshProductLookup", () -> {
-      boDemTrangDuyet.clear();
-      if (dangDuyetTatCa && ketQuaTrang.daCoNguon()) {
-        ketQuaTrang.lamMoi();
-      } else {
-        refreshResults();
-      }
+      refreshResults();
     });
   }
 
