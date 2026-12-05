@@ -355,7 +355,13 @@ public class CustomerListPage implements Page {
 
   private void triggerSearch() {
     if (onSearchListener != null) {
-      lastKeyword = searchField.getText().trim();
+      String keyword = searchField.getText().trim();
+      if (keyword.isBlank()) {
+        searchField.setError("Vui lòng nhập từ khóa.");
+        return;
+      }
+      searchField.setError(null);
+      lastKeyword = keyword;
       daTimKiem = true;
       onSearchListener.accept(lastKeyword);
     }
@@ -391,21 +397,11 @@ public class CustomerListPage implements Page {
   // ---------------------------------------------------------------- Page
 
   @Override
-  public void onShow() {
-    // Lần đầu mở trang nạp sẵn trang đầu; các lần sau giữ nguyên các trang đã nạp trong phiên.
-    if (controller != null && !daTimKiem) {
-      daTimKiem = true;
-      loadPage(1);
-    }
-  }
-
-  @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
     Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
     Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "openAddCustomer", addCustomerBtn);
     Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshCustomers", () -> {
       if (controller != null) {
-        daTimKiem = true;
         taiLai(currentPage);
       } else {
         triggerSearch();

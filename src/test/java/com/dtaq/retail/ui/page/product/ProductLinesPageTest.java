@@ -56,6 +56,18 @@ class ProductLinesPageTest {
       assertEquals(0, bangHienTai().getRowCount(), "bảng không được tự nạp trước khi tìm kiếm");
       page.onShow();
     });
+    onEdt(() -> {
+      page.timKiem();
+      assertEquals(0, dongSanPhamDao.findAllCount.get(), "tìm rỗng không được gọi DAO");
+      try {
+        var field = ProductLinesPage.class.getDeclaredField("searchField");
+        field.setAccessible(true);
+        ((com.dtaq.retail.ui.component.FormField) field.get(page)).setText("DSP-TEST");
+      } catch (ReflectiveOperationException e) {
+        throw new AssertionError(e);
+      }
+      page.timKiem();
+    });
     awaitUi(() -> bangHienTai().getRowCount() == 2 && danhMucHienThi().getItemCount() == 1);
   }
 
