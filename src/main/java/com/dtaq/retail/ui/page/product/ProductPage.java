@@ -162,10 +162,15 @@ public final class ProductPage implements Page {
     view.add(tableCard, "grow, push");
   }
 
-  /** Tìm theo từ khóa đang nhập (rỗng thì duyệt toàn bộ) và nạp trang đầu. */
+  /** Nạp trang đầu theo từ khóa đang nhập. */
   private void timKiem() {
-    daTimKiem = true;
     String tuKhoa = searchField.getText();
+    if (tuKhoa.isBlank()) {
+      searchField.setError("Vui lòng nhập từ khóa.");
+      return;
+    }
+    searchField.setError(null);
+    daTimKiem = true;
     trang.datNguon((boQua, gioiHan) -> sanPhamDao.timTrang(tuKhoa, boQua, gioiHan));
   }
 
@@ -204,22 +209,17 @@ public final class ProductPage implements Page {
     Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshProducts", () -> {
       if (daTimKiem && trang.daCoNguon()) {
         trang.lamMoi();
-      } else {
-        timKiem();
       }
     });
   }
 
-  /** Lần đầu mở trang: nạp sẵn trang đầu ở luồng nền; các lần sau giữ nguyên dữ liệu đã nạp. */
+  /** Cấu hình tải bảng ở luồng nền khi tìm kiếm. */
   @Override
   public void onShow() {
     trang.chayNen(tableState::showLoading,
         loi -> tableState.showError("Không thể tải danh sách máy. Vui lòng thử lại."));
     if (sanPhamDangSua == null) {
       taiDuLieuThamChieu();
-    }
-    if (!daTimKiem) {
-      timKiem();
     }
   }
 

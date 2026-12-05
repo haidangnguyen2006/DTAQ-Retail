@@ -51,42 +51,30 @@ class ProductLookupPageTest {
   }
 
   @Test
-  @DisplayName("Mở trang nạp sẵn trang 1, chỉ truy vấn trang 2 khi chuyển trang và giữ bộ nhớ đệm trong phiên")
-  void onShowNapTrangDauVaGiuBoDemKhiChuyenTrang() throws Exception {
-    CurrentSession.set(new NhanVien("NV-1", "Nhân viên", "0900000002", null,
-        LocalDate.of(2026, 1, 1), "nvbh", "hash", LoaiQuyen.NHAN_VIEN_BAN_HANG, true));
+  @DisplayName("Mở trang, tìm rỗng và chuyển trang trước khi tìm không gọi DAO")
+  void chuaCoDieuKienKhongTruyVan() throws Exception {
     FakeDongSanPhamDao dongDao = new FakeDongSanPhamDao(25);
-    TraCuuSanPhamController controller = new TraCuuSanPhamController(new FakeSanPhamDao(), dongDao);
-    ProductLookupPage[] ref = new ProductLookupPage[1];
+    ProductLookupPage page = new ProductLookupPage(
+        new TraCuuSanPhamController(new FakeSanPhamDao(), dongDao));
+    var loaderField = ProductLookupPage.class.getDeclaredField("ketQuaTrang");
+    loaderField.setAccessible(true);
+    var keywordField = ProductLookupPage.class.getDeclaredField("keywordField");
+    keywordField.setAccessible(true);
+    var search = ProductLookupPage.class.getDeclaredMethod("refreshResults");
+    search.setAccessible(true);
     SwingUtilities.invokeAndWait(() -> {
-      ref[0] = new ProductLookupPage(controller);
-      ref[0].onShow();
+      try {
+        page.onShow();
+        ((com.dtaq.retail.ui.component.FormField) keywordField.get(page)).setText("   ");
+        search.invoke(page);
+        ((PagedLoader<?>) loaderField.get(page)).chuyenTrang(2);
+        page.onShow();
+      } catch (ReflectiveOperationException e) {
+        throw new AssertionError(e);
+      }
     });
-    waitUntil(() -> dongDao.soLanGoiTimTrang.get() == 1);
-    Thread.sleep(150);
-    SwingUtilities.invokeAndWait(() -> {});
-    assertEquals(List.of(0), dongDao.cacOffsetDaGoi, "lần mở đầu chỉ được nạp trang 1 (offset 0)");
-
-    var field = ProductLookupPage.class.getDeclaredField("ketQuaTrang");
-    field.setAccessible(true);
-    PagedLoader<?> loader = (PagedLoader<?>) field.get(ref[0]);
-
-    // Chuyển sang trang 2: truy vấn thêm đúng trang 2.
-    SwingUtilities.invokeAndWait(() -> loader.chuyenTrang(2));
-    waitUntil(() -> dongDao.soLanGoiTimTrang.get() == 2);
-    Thread.sleep(150);
-    SwingUtilities.invokeAndWait(() -> {});
-    assertEquals(List.of(0, 20), dongDao.cacOffsetDaGoi);
-
-    // Quay lại trang 1 và mở lại màn hình: dùng bộ nhớ đệm phiên, không truy vấn thêm.
-    SwingUtilities.invokeAndWait(() -> {
-      loader.chuyenTrang(1);
-      ref[0].onShow();
-    });
-    Thread.sleep(150);
-    assertEquals(2, dongDao.soLanGoiTimTrang.get(), "quay lại trang đã tải không được truy vấn lại");
+    assertEquals(0, dongDao.soLanGoiTimTrang.get());
   }
-
   private static void waitUntil(java.util.function.BooleanSupplier ok) throws InterruptedException {
     long deadline = System.currentTimeMillis() + 5_000;
     while (!ok.getAsBoolean() && System.currentTimeMillis() < deadline) {

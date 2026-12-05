@@ -117,10 +117,15 @@ public final class PriceTaxPage implements Page {
     taiDanhSach();
   }
 
-  /** Tìm theo từ khóa đang nhập (rỗng thì duyệt toàn bộ) và nạp trang đầu. */
+  /** Nạp trang đầu theo từ khóa đang nhập. */
   private void timKiem() {
-    daTimKiem = true;
     String tuKhoa = searchField.getText();
+    if (tuKhoa.isBlank()) {
+      searchField.setError("Vui lòng nhập từ khóa.");
+      return;
+    }
+    searchField.setError(null);
+    daTimKiem = true;
     trang.datNguon((boQua, gioiHan) -> dongSanPhamDao.timTrang(tuKhoa, boQua, gioiHan));
   }
 
@@ -165,20 +170,15 @@ public final class PriceTaxPage implements Page {
     Shortcuts.bind(inputMap, actionMap, Shortcuts.REFRESH, "refreshPriceTax", () -> {
       if (daTimKiem && trang.daCoNguon()) {
         trang.lamMoi();
-      } else {
-        timKiem();
       }
     });
   }
 
-  /** Lần đầu mở trang: nạp sẵn trang đầu ở luồng nền; các lần sau giữ nguyên dữ liệu đã nạp. */
+  /** Cấu hình tải bảng ở luồng nền khi tìm kiếm. */
   @Override
   public void onShow() {
     trang.chayNen(statefulView::showLoading,
         loi -> statefulView.showError("Không thể tải danh sách dòng sản phẩm. Vui lòng thử lại."));
-    if (!daTimKiem) {
-      timKiem();
-    }
   }
 
   private void chonDongTuBang(int modelRow) {
