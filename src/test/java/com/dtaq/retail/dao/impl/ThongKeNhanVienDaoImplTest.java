@@ -81,9 +81,17 @@ class ThongKeNhanVienDaoImplTest {
   @Test
   @DisplayName("Phiếu chờ xử lý hoặc đã hủy không làm giảm doanh số")
   void loaiPhieuChuaHoanTat() {
-    List<DongThongKeNhanVien> thang3 = dao.thongKe(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 31), null);
+    LocalDate tu = LocalDate.of(2026, 3, 1);
+    LocalDate den = LocalDate.of(2026, 3, 31);
+    List<DongThongKeNhanVien> thang3 = dao.thongKe(tu, den, null);
     Assumptions.assumeFalse(thang3.isEmpty(), "seed V4 chưa được áp dụng");
-    assertTrue(thang3.stream().allMatch(d -> d.dieuChinh().signum() == 0));
+    // Kiểm tra đúng 3 nhân viên V4 có phiếu trả CHO_XU_LY / HUY trong tháng 3/2026
+    // (PT-2026-000010..000012), tránh bị ảnh hưởng bởi phiếu HOAN_TAT của nhân viên khác ở seed bổ sung.
+    for (String maNV : List.of(NV_HAI_HOA_DON, "NVBANHANG-2025-002", "NVBANHANG-2025-003")) {
+      DongThongKeNhanVien dong = timDong(thang3, maNV);
+      assertEquals(0, dong.dieuChinh().signum(), maNV);
+      assertTrue(dao.dieuChinhTrongKy(tu, den, maNV).isEmpty(), maNV);
+    }
   }
 
   @Test
