@@ -15,6 +15,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,16 +27,10 @@ import org.junit.jupiter.api.Test;
  * Kiểm thử trigger V6 bảo vệ bất biến tồn kho RB37 trên cơ sở dữ liệu phát triển.
  *
  * <p>RB37: {@code DongSanPham.soLuongTon} phải bằng số bản ghi {@code SanPham} của dòng đó đang ở
- * trạng thái {@code SAN_SANG_BAN}. Mỗi bài kiểm thử mở một giao dịch riêng và luôn rollback, nên dữ
- * liệu thật không bị thay đổi.
+ * trạng thái {@code SAN_SANG_BAN}. Các bài kiểm thử một giao dịch tự tạo dòng và máy rồi rollback.
+ * Bài kiểm thử đồng thời commit dữ liệu kiểm thử để hai kết nối cùng thấy, rồi xóa dữ liệu đó.
  */
 class SoLuongTonTriggerTest {
-
-  /** Dòng sản phẩm có sẵn cả máy SAN_SANG_BAN và máy DA_BAN trong dữ liệu mẫu. */
-  private static final String DONG_CO_SAN = "DSP-2026-000018";
-
-  /** Dòng sản phẩm dùng cho các bài kiểm thử thêm/xóa máy. */
-  private static final String DONG_THEM_MAY = "DSP-2026-000001";
 
   private static final String MIGRATION =
       "db/migration/V6__trigger_so_luong_ton.sql";
@@ -70,70 +65,71 @@ class SoLuongTonTriggerTest {
   @Test
   @DisplayName("Chuyển máy SAN_SANG_BAN sang DA_BAN thì tồn giảm 1")
   void chuyenMaySangDaBanThiTonGiamMot() throws SQLException {
-    String serial = serialTheoTrangThai(DONG_CO_SAN, "SAN_SANG_BAN");
-    assertNotNull(serial, "khong co may SAN_SANG_BAN trong dong " + DONG_CO_SAN);
-    int tonTruoc = tonCuaDong(DONG_CO_SAN);
+    String maDong = taoDongKiemThu(ketNoi);
+    String serial = themMay(ketNoi, maDong, "SAN_SANG_BAN");
+    int tonTruoc = tonCuaDong(maDong);
 
     capNhatTrangThai(serial, "DA_BAN");
 
     assertEquals(
         tonTruoc - 1,
-        tonCuaDong(DONG_CO_SAN),
+        tonCuaDong(maDong),
         "RB37: soLuongTon phai giam 1 khi mot may roi khoi SAN_SANG_BAN");
     assertEquals(
-        soMaySanSangBan(DONG_CO_SAN),
-        tonCuaDong(DONG_CO_SAN),
+        soMaySanSangBan(maDong),
+        tonCuaDong(maDong),
         "RB37: soLuongTon phai bang so may SAN_SANG_BAN");
   }
 
   @Test
   @DisplayName("Chuyển máy DA_BAN trở lại SAN_SANG_BAN thì tồn tăng 1")
   void chuyenMayVeSanSangBanThiTonTangMot() throws SQLException {
-    String serial = serialTheoTrangThai(DONG_CO_SAN, "DA_BAN");
-    assertNotNull(serial, "khong co may DA_BAN trong dong " + DONG_CO_SAN);
-    int tonTruoc = tonCuaDong(DONG_CO_SAN);
+    String maDong = taoDongKiemThu(ketNoi);
+    String serial = themMay(ketNoi, maDong, "DA_BAN");
+    int tonTruoc = tonCuaDong(maDong);
 
     capNhatTrangThai(serial, "SAN_SANG_BAN");
 
     assertEquals(
         tonTruoc + 1,
-        tonCuaDong(DONG_CO_SAN),
+        tonCuaDong(maDong),
         "RB37: soLuongTon phai tang 1 khi mot may quay lai SAN_SANG_BAN");
     assertEquals(
-        soMaySanSangBan(DONG_CO_SAN),
-        tonCuaDong(DONG_CO_SAN),
+        soMaySanSangBan(maDong),
+        tonCuaDong(maDong),
         "RB37: soLuongTon phai bang so may SAN_SANG_BAN");
   }
 
   @Test
   @DisplayName("Thêm máy mới cập nhật tồn theo trạng thái")
   void themMayMoiCapNhatTonTheoTrangThai() throws SQLException {
-    int tonTruoc = tonCuaDong(DONG_THEM_MAY);
+    String maDong = taoDongKiemThu(ketNoi);
+    int tonTruoc = tonCuaDong(maDong);
 
-    themMay("TEST-TRG-0001", DONG_THEM_MAY, "SAN_SANG_BAN");
+    themMay(ketNoi, maDong, "SAN_SANG_BAN");
     assertEquals(
         tonTruoc + 1,
-        tonCuaDong(DONG_THEM_MAY),
+        tonCuaDong(maDong),
         "RB37: them may SAN_SANG_BAN phai lam soLuongTon tang 1");
 
-    int tonSauKhiThemMayBanDuoc = tonCuaDong(DONG_THEM_MAY);
-    themMay("TEST-TRG-0002", DONG_THEM_MAY, "HANG_LOI");
+    int tonSauKhiThemMayBanDuoc = tonCuaDong(maDong);
+    themMay(ketNoi, maDong, "HANG_LOI");
     assertEquals(
         tonSauKhiThemMayBanDuoc,
-        tonCuaDong(DONG_THEM_MAY),
+        tonCuaDong(maDong),
         "RB37: them may HANG_LOI khong duoc lam thay doi soLuongTon");
     assertEquals(
-        soMaySanSangBan(DONG_THEM_MAY),
-        tonCuaDong(DONG_THEM_MAY),
+        soMaySanSangBan(maDong),
+        tonCuaDong(maDong),
         "RB37: soLuongTon phai bang so may SAN_SANG_BAN");
   }
 
   @Test
   @DisplayName("Xóa máy SAN_SANG_BAN thì tồn giảm 1")
   void xoaMaySanSangBanThiTonGiamMot() throws SQLException {
-    String serial = serialXoaDuoc(DONG_CO_SAN);
-    assertNotNull(serial, "khong co may SAN_SANG_BAN nao xoa duoc trong dong " + DONG_CO_SAN);
-    int tonTruoc = tonCuaDong(DONG_CO_SAN);
+    String maDong = taoDongKiemThu(ketNoi);
+    String serial = themMay(ketNoi, maDong, "SAN_SANG_BAN");
+    int tonTruoc = tonCuaDong(maDong);
 
     try (PreparedStatement ps =
         ketNoi.prepareStatement("DELETE FROM \"SanPham\" WHERE \"soSerial\" = ?")) {
@@ -143,11 +139,11 @@ class SoLuongTonTriggerTest {
 
     assertEquals(
         tonTruoc - 1,
-        tonCuaDong(DONG_CO_SAN),
+        tonCuaDong(maDong),
         "RB37: soLuongTon phai giam 1 khi xoa may SAN_SANG_BAN");
     assertEquals(
-        soMaySanSangBan(DONG_CO_SAN),
-        tonCuaDong(DONG_CO_SAN),
+        soMaySanSangBan(maDong),
+        tonCuaDong(maDong),
         "RB37: soLuongTon phai bang so may SAN_SANG_BAN");
   }
 
@@ -163,38 +159,15 @@ class SoLuongTonTriggerTest {
           "V18/V19 chưa được áp dụng");
     }
 
-    String maDong = "DSP-9999-999901";
-    String serial1 = "TEST-CONC-0001";
-    String serial2 = "TEST-CONC-0002";
-    String maDanhMuc;
-    try (PreparedStatement ps = ketNoi.prepareStatement(
-        "SELECT \"maDanhMuc\" FROM \"DanhMucSanPham\" ORDER BY \"maDanhMuc\" LIMIT 1");
-        ResultSet rs = ps.executeQuery()) {
-      assertTrue(rs.next());
-      maDanhMuc = rs.getString(1);
-    }
-    String maNCC = maNhaCungCapDauTien();
-
+    String maDong;
+    String serial1;
+    String serial2;
     try (Connection setup = ConnectDB.getDataSource().getConnection()) {
-      try (PreparedStatement ps = setup.prepareStatement(
-          "INSERT INTO \"DongSanPham\" (\"maDongSP\", \"tenDongSP\", \"maDanhMuc\", \"donViTinh\", "
-              + "\"soLuongTon\", \"thue\", \"donGiaBanTruocThue\", \"trangThaiKinhDoanh\") "
-              + "VALUES (?, 'Dòng kiểm thử đồng thời', ?, 'Chiếc', 0, 10, 1000000, TRUE)")) {
-        ps.setString(1, maDong);
-        ps.setString(2, maDanhMuc);
-        ps.executeUpdate();
-      }
-      for (String serial : List.of(serial1, serial2)) {
-        try (PreparedStatement ps = setup.prepareStatement(
-            "INSERT INTO \"SanPham\" (\"soSerial\", \"maNCC\", \"maDongSP\", \"giaNhap\", "
-                + "\"ngayNhapKhoBanDau\", \"trangThai\", \"soLanDoiTra\", \"soLanSua\") "
-                + "VALUES (?, ?, ?, 1000000, CURRENT_DATE, 'SAN_SANG_BAN', 0, 0)")) {
-          ps.setString(1, serial);
-          ps.setString(2, maNCC);
-          ps.setString(3, maDong);
-          ps.executeUpdate();
-        }
-      }
+      setup.setAutoCommit(false);
+      maDong = taoDongKiemThu(setup);
+      serial1 = themMay(setup, maDong, "SAN_SANG_BAN");
+      serial2 = themMay(setup, maDong, "SAN_SANG_BAN");
+      setup.commit();
     }
 
     try (Connection c1 = ConnectDB.getDataSource().getConnection();
@@ -274,42 +247,17 @@ class SoLuongTonTriggerTest {
     }
   }
 
-  private String serialTheoTrangThai(String maDongSP, String trangThai) throws SQLException {
+  private String taoDongKiemThu(Connection conn) throws SQLException {
+    String maDong = "TEST-TRG-" + UUID.randomUUID();
     String sql =
-        "SELECT \"soSerial\" FROM \"SanPham\" "
-            + "WHERE \"maDongSP\" = ? AND \"trangThai\" = ? ORDER BY \"soSerial\" LIMIT 1";
-    try (PreparedStatement ps = ketNoi.prepareStatement(sql)) {
-      ps.setString(1, maDongSP);
-      ps.setString(2, trangThai);
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getString(1) : null;
-      }
-    }
-  }
-
-  /**
-   * Chọn máy SAN_SANG_BAN của dòng chưa được tham chiếu bởi hóa đơn hay phiếu đổi/trả.
-   *
-   * <p>Các bảng {@code ChiTietHoaDon}, {@code ChiTietPhieuDoi}, {@code SanPhamLoi} đều dùng khóa
-   * ngoại ON DELETE RESTRICT, nên bài kiểm thử xóa chỉ có thể xóa máy chưa bị tham chiếu.
-   */
-  private String serialXoaDuoc(String maDongSP) throws SQLException {
-    String sql =
-        "SELECT s.\"soSerial\" FROM \"SanPham\" s "
-            + "WHERE s.\"maDongSP\" = ? AND s.\"trangThai\" = 'SAN_SANG_BAN' "
-            + "AND NOT EXISTS ("
-            + "SELECT 1 FROM \"ChiTietHoaDon\" c "
-            + "WHERE c.\"soSerial\" = s.\"soSerial\" AND c.\"maDongSP\" = s.\"maDongSP\") "
-            + "AND NOT EXISTS ("
-            + "SELECT 1 FROM \"ChiTietPhieuDoi\" p WHERE p.\"chiTietSanPhamDoi\" = s.\"soSerial\") "
-            + "AND NOT EXISTS ("
-            + "SELECT 1 FROM \"SanPhamLoi\" l WHERE l.\"soSerial\" = s.\"soSerial\") "
-            + "ORDER BY s.\"soSerial\" LIMIT 1";
-    try (PreparedStatement ps = ketNoi.prepareStatement(sql)) {
-      ps.setString(1, maDongSP);
-      try (ResultSet rs = ps.executeQuery()) {
-        return rs.next() ? rs.getString(1) : null;
-      }
+        "INSERT INTO \"DongSanPham\" (\"maDongSP\", \"tenDongSP\", \"maDanhMuc\", \"donViTinh\", "
+            + "\"soLuongTon\", \"thue\", \"donGiaBanTruocThue\", \"trangThaiKinhDoanh\") "
+            + "SELECT ?, 'Dòng kiểm thử tồn kho', \"maDanhMuc\", 'Chiếc', 0, 10, 1000000, TRUE "
+            + "FROM \"DanhMucSanPham\" ORDER BY \"maDanhMuc\" LIMIT 1";
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+      ps.setString(1, maDong);
+      assertEquals(1, ps.executeUpdate(), "can mot danh muc de tao dong san pham kiem thu");
+      return maDong;
     }
   }
 
@@ -322,25 +270,27 @@ class SoLuongTonTriggerTest {
     }
   }
 
-  private void themMay(String soSerial, String maDongSP, String trangThai) throws SQLException {
-    String maNCC = maNhaCungCapDauTien();
+  private String themMay(Connection conn, String maDongSP, String trangThai) throws SQLException {
+    String soSerial = "TEST-TRG-" + UUID.randomUUID();
+    String maNCC = maNhaCungCapDauTien(conn);
     String sql =
         "INSERT INTO \"SanPham\" (\"soSerial\", \"maNCC\", \"maDongSP\", \"giaNhap\", "
             + "\"ngayNhapKhoBanDau\", \"trangThai\", \"soLanDoiTra\", \"soLanSua\") "
             + "VALUES (?, ?, ?, ?, CURRENT_DATE, ?, 0, 0)";
-    try (PreparedStatement ps = ketNoi.prepareStatement(sql)) {
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
       ps.setString(1, soSerial);
       ps.setString(2, maNCC);
       ps.setString(3, maDongSP);
       ps.setBigDecimal(4, new BigDecimal("1000000"));
       ps.setString(5, trangThai);
       assertEquals(1, ps.executeUpdate(), "phai them dung mot may");
+      return soSerial;
     }
   }
 
-  private String maNhaCungCapDauTien() throws SQLException {
+  private String maNhaCungCapDauTien(Connection conn) throws SQLException {
     String sql = "SELECT \"maNCC\" FROM \"NhaCungCap\" ORDER BY \"maNCC\" LIMIT 1";
-    try (PreparedStatement ps = ketNoi.prepareStatement(sql);
+    try (PreparedStatement ps = conn.prepareStatement(sql);
         ResultSet rs = ps.executeQuery()) {
       assertTrue(rs.next(), "khong co nha cung cap nao de gan cho may moi");
       return rs.getString(1);

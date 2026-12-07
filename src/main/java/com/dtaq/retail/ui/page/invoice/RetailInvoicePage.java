@@ -113,6 +113,10 @@ public class RetailInvoicePage implements Page {
   private final FormField productSearchField = FormField.search("Tìm sản phẩm", "Nhập mã hoặc tên sản phẩm");
   private final JPanel productResultsPanel = new JPanel(new MigLayout("fillx, insets 0, hidemode 3", "[grow]", "[]8[]"));
   private final JPanel productRowsPanel = new JPanel(new MigLayout("fillx, insets 0, gapy 6", "[grow]", "[]"));
+  private final JScrollPane productResultsScroll = new JScrollPane(new ViewportPanel(productRowsPanel) {
+    { setOpaque(false); }
+  });
+  private final List<ResultRowView> resultRowViews = new ArrayList<>();
 
   private final JLabel cartSubtitleLabel = new JLabel("0 sản phẩm · 0 đơn vị");
   private final DefaultTableModel cartTableModel =
@@ -459,6 +463,11 @@ public class RetailInvoicePage implements Page {
     productResultsPanel.setOpaque(false);
     productResultsPanel.setVisible(false);
     productRowsPanel.setOpaque(false);
+    productResultsScroll.setBorder(null);
+    productResultsScroll.setOpaque(false);
+    productResultsScroll.getViewport().setOpaque(false);
+    productResultsScroll.getVerticalScrollBar().setUnitIncrement(16);
+    productResultsScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     card.add(productResultsPanel, "growx, gaptop 12");
     return card;
   }
@@ -693,6 +702,7 @@ public class RetailInvoicePage implements Page {
     cartItems.clear();
     totals = InvoiceTotals.EMPTY;
     searchResults.clear();
+    resultRowViews.clear();
     resultsVisible = false;
     selectedResultIndex = -1;
     processing = false;
@@ -790,8 +800,7 @@ public class RetailInvoicePage implements Page {
     if (!resultsVisible || searchResults.isEmpty()) {
       return;
     }
-    selectedResultIndex = Math.floorMod(selectedResultIndex + delta, searchResults.size());
-    renderResultRows();
+    selectResult(Math.floorMod(selectedResultIndex + delta, searchResults.size()), true);
   }
 
   private void hideResults() {
@@ -1205,6 +1214,7 @@ public class RetailInvoicePage implements Page {
   private void renderResultRows() {
     productResultsPanel.removeAll();
     productRowsPanel.removeAll();
+    resultRowViews.clear();
 
     JPanel headerRow = new JPanel(new MigLayout("fillx, insets 0", "[grow][]", "[]"));
     headerRow.setOpaque(false);
@@ -1222,17 +1232,13 @@ public class RetailInvoicePage implements Page {
     productResultsPanel.add(headerRow, "growx, wrap");
 
     for (int i = 0; i < searchResults.size(); i++) {
-      productRowsPanel.add(buildResultRow(i), "growx, wrap");
+      ResultRowView rowView = buildResultRow(i);
+      resultRowViews.add(rowView);
+      productRowsPanel.add(rowView.row(), "growx, wrap");
     }
     if (!searchResults.isEmpty()) {
-      JScrollPane rows = new JScrollPane(new ViewportPanel(productRowsPanel) {
-        { setOpaque(false); }
-      });
-      rows.setBorder(null);
-      rows.setOpaque(false);
-      rows.getViewport().setOpaque(false);
-      rows.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-      productResultsPanel.add(rows, "growx, hmax " + RESULT_LIST_MAX_HEIGHT);
+      productResultsScroll.getViewport().setViewPosition(new java.awt.Point(0, 0));
+      productResultsPanel.add(productResultsScroll, "growx, hmax " + RESULT_LIST_MAX_HEIGHT);
     }
 
     productResultsPanel.setVisible(true);
@@ -1241,21 +1247,47 @@ public class RetailInvoicePage implements Page {
     updateStateFlag();
   }
 
-  private JPanel buildResultRow(int index) {
+  /** Cập nhật trạng thái chọn tại chỗ để giữ nguyên vị trí cuộn của danh sách kết quả. */
+  private void selectResult(int index, boolean ensureVisible) {
+    if (index < 0 || index >= resultRowViews.size()) {
+      return;
+    }
+    int previous = selectedResultIndex;
+    selectedResultIndex = index;
+    if (previous != index) {
+      if (previous >= 0 && previous < resultRowViews.size()) {
+        applyResultRowSelection(resultRowViews.get(previous), false);
+      }
+      applyResultRowSelection(resultRowViews.get(index), true);
+    }
+    if (ensureVisible) {
+      JPanel row = resultRowViews.get(index).row();
+      productRowsPanel.scrollRectToVisible(row.getBounds());
+    }
+  }
+
+  private static void applyResultRowSelection(ResultRowView rowView, boolean selected) {
+    JPanel row = rowView.row();
+    row.setBackground(selected ? DtaqColors.PRIMARY_SOFT : DtaqColors.SURFACE);
+    row.setBorder(new FlatLineBorder(
+        new Insets(1, 1, 1, 1), selected ? DtaqColors.PRIMARY_BORDER_SOFT : DtaqColors.BORDER, 1f, 16));
+    DtaqButton addBtn = rowView.addBtn();
+    addBtn.setVariant(selected ? DtaqButton.Variant.PRIMARY : DtaqButton.Variant.SECONDARY);
+    addBtn.setShortcutKey(selected ? "↵" : null);
+    row.repaint();
+  }
+
+  private ResultRowView buildResultRow(int index) {
     ProductResult res = searchResults.get(index);
     boolean selected = index == selectedResultIndex;
 
     JPanel row = new JPanel(new MigLayout("fillx, insets 10 12 10 12", "[]12[grow][]12[]", "[center]"));
     row.setOpaque(true);
-    row.setBackground(selected ? DtaqColors.PRIMARY_SOFT : DtaqColors.SURFACE);
     row.putClientProperty(FlatClientProperties.STYLE, "arc: 16");
-    row.setBorder(new FlatLineBorder(
-        new Insets(1, 1, 1, 1), selected ? DtaqColors.PRIMARY_BORDER_SOFT : DtaqColors.BORDER, 1f, 16));
     row.addMouseListener(new MouseAdapter() {
       @Override
       public void mouseClicked(MouseEvent e) {
-        selectedResultIndex = index;
-        renderResultRows();
+        selectResult(index, false);
       }
     });
 
@@ -1278,15 +1310,17 @@ public class RetailInvoicePage implements Page {
     row.add(price, "align right");
 
     DtaqButton addBtn = selected ? DtaqButton.primarySmall("Thêm") : DtaqButton.secondarySmall("Thêm");
-    if (selected) {
-      addBtn.setShortcutKey("↵");
-    }
     addBtn.setEnabled(onAddToCart != null);
     addBtn.setToolTipText(onAddToCart != null ? null : NOT_CONNECTED_TIP);
     addBtn.addActionListener(e -> addResultToCart(res));
     row.add(addBtn, "align right");
-    return row;
+
+    ResultRowView rowView = new ResultRowView(row, addBtn);
+    applyResultRowSelection(rowView, selected);
+    return rowView;
   }
+
+  private record ResultRowView(JPanel row, DtaqButton addBtn) {}
 
   // ---------------------------------------------------------------- Page
 
