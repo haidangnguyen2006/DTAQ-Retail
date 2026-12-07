@@ -171,14 +171,6 @@ public class DefectiveProductsPage implements Page {
   }
 
   @Override
-  public void onShow() {
-    // Lần đầu mở trang nạp sẵn trang đầu; các lần sau giữ nguyên dữ liệu đã nạp trong phiên.
-    if (!daTimKiem) {
-      timKiem();
-    }
-  }
-
-  @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
     Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
     Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "themSanPhamLoi", addDefectButton);
@@ -197,17 +189,21 @@ public class DefectiveProductsPage implements Page {
     }
   }
 
-  /** Tìm theo bộ lọc trạng thái và từ khóa hiện tại (rỗng thì duyệt toàn bộ), nạp trang đầu. */
+  /** Tìm theo từ khóa và bộ lọc trạng thái hiện tại. */
   private void timKiem() {
+    String tuKhoa = searchField.getText().trim().toLowerCase();
+    if (tuKhoa.isBlank()) {
+      searchField.setError("Vui lòng nhập từ khóa.");
+      return;
+    }
+    searchField.setError(null);
     daTimKiem = true;
-    currentSearchKeyword = searchField.getText().trim().toLowerCase();
+    currentSearchKeyword = tuKhoa;
     TrangThaiXuLyLoi trangThai = currentStatusFilter;
-    String tuKhoa = currentSearchKeyword;
     trang.datNguon((boQua, gioiHan) -> controller.timTrang(trangThai, tuKhoa, boQua, gioiHan));
   }
 
   private void applySearchFilter() {
-    this.currentSearchKeyword = searchField.getText().trim().toLowerCase();
     timKiem();
   }
 

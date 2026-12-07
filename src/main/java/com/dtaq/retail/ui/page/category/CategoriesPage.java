@@ -145,15 +145,6 @@ public class CategoriesPage implements Page {
   }
 
   @Override
-  public void onShow() {
-    // Lần đầu mở trang nạp sẵn danh sách; các lần sau giữ nguyên dữ liệu đã nạp trong phiên.
-    if (!daTimKiem) {
-      daTimKiem = true;
-      loadCategories();
-    }
-  }
-
-  @Override
   public void installShortcuts(InputMap inputMap, ActionMap actionMap) {
     Shortcuts.bindSearch(inputMap, actionMap, searchField.getTextField());
     Shortcuts.bindButton(inputMap, actionMap, Shortcuts.ADD, "themDanhMuc", addCategoryButton);
@@ -194,7 +185,13 @@ public class CategoriesPage implements Page {
   }
 
   private void applyFilter() {
-    this.currentFilter = searchField.getText().trim().toLowerCase();
+    String tuKhoa = searchField.getText().trim().toLowerCase();
+    if (tuKhoa.isBlank()) {
+      searchField.setError("Vui lòng nhập từ khóa.");
+      return;
+    }
+    searchField.setError(null);
+    this.currentFilter = tuKhoa;
     daTimKiem = true;
     loadCategories();
   }

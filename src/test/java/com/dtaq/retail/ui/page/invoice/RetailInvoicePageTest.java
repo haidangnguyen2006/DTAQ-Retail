@@ -232,6 +232,47 @@ class RetailInvoicePageTest {
   }
 
   @Test
+  @DisplayName("Chọn dòng sản phẩm ở dưới trong kết quả tìm kiếm không làm nhảy vị trí cuộn lên đầu")
+  void chonDongSanPhamODuoiGiuNguyenViTriCuon() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      RetailInvoicePage page = new RetailInvoicePage(nhanVienGia());
+      List<RetailInvoicePage.ProductResult> results = new ArrayList<>();
+      for (int i = 1; i <= 12; i++) {
+        results.add(new RetailInvoicePage.ProductResult(
+            String.format("DSP-2026-%06d", i), "Tivi kiểm thử " + i, 5, "10%", 10_000_000L + i * 100_000L));
+      }
+      page.renderSearchResults(results);
+
+      javax.swing.JComponent view = page.view();
+      view.setSize(1200, 800);
+      view.doLayout();
+      javax.swing.JScrollPane scroll = (javax.swing.JScrollPane) truong(page, "productResultsScroll");
+      JPanel rowsPanel = (JPanel) truong(page, "productRowsPanel");
+      scroll.setSize(700, 300);
+      scroll.doLayout();
+      scroll.getViewport().doLayout();
+      rowsPanel.doLayout();
+
+      int targetY = Math.max(100, rowsPanel.getPreferredSize().height - 300);
+      scroll.getViewport().setViewPosition(new java.awt.Point(0, targetY));
+      int beforeY = scroll.getViewport().getViewPosition().y;
+      assertTrue(beforeY > 0, "Danh sách 12 kết quả phải cuộn được xuống dưới");
+
+      Component lowerRow = rowsPanel.getComponent(10);
+      java.awt.event.MouseEvent click = new java.awt.event.MouseEvent(
+          lowerRow, java.awt.event.MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(),
+          0, 10, 10, 1, false);
+      for (var listener : lowerRow.getMouseListeners()) {
+        listener.mouseClicked(click);
+      }
+
+      assertEquals(10, truong(page, "selectedResultIndex"));
+      assertEquals(beforeY, scroll.getViewport().getViewPosition().y,
+          "Chọn dòng phía dưới không được làm danh sách nhảy cuộn lên đầu");
+    });
+  }
+
+  @Test
   @DisplayName("Trang mới chưa có sản phẩm thì hàng gợi ý tiền khách đưa bị ẩn")
   void chuaCoGioThiAnGoiY() {
     RetailInvoicePage page = new RetailInvoicePage(nhanVienGia());

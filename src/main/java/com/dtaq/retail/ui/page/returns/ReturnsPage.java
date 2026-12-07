@@ -249,6 +249,10 @@ public final class ReturnsPage implements Page {
     maHoaDonField.setError(null);
     loiTraCuu.setVisible(false);
     int lan = ++lanTraCuu;
+    if (ma.isBlank()) {
+      maHoaDonField.setError("Vui lòng nhập mã hóa đơn.");
+      return;
+    }
     mayState.showLoading();
 
     new SwingWorker<DoiTraController.KetQuaTraCuu, Void>() {

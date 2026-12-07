@@ -351,9 +351,11 @@ class BanHangThanhToanDbTest {
         PreparedStatement statement = ketNoi.prepareStatement(
             "SELECT \"maNV\", \"hoTen\", \"soDienThoai\", \"email\", \"ngayVaoLam\","
                 + " \"tenDangNhap\", \"loaiQuyen\", \"trangThaiHoatDong\""
-                + " FROM \"NhanVien\" ORDER BY \"maNV\" LIMIT 1");
+                + " FROM \"NhanVien\""
+                + " WHERE \"loaiQuyen\" = 'NHAN_VIEN_BAN_HANG' AND \"trangThaiHoatDong\" = TRUE"
+                + " ORDER BY \"maNV\" LIMIT 1");
         ResultSet resultSet = statement.executeQuery()) {
-      Assumptions.assumeTrue(resultSet.next(), "chưa có nhân viên mẫu");
+      Assumptions.assumeTrue(resultSet.next(), "chưa có nhân viên bán hàng đang hoạt động");
       return new NhanVien(
           resultSet.getString("maNV"),
           resultSet.getString("hoTen"),
